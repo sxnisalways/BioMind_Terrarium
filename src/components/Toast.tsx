@@ -18,7 +18,7 @@ export function Toast({ message, tone = 'info', onDismiss }: ToastProps) {
       <button
         type="button"
         onClick={onDismiss}
-        aria-label="Dismiss notification"
+        aria-label="ปิดการแจ้งเตือน"
         className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl hover:bg-white/10"
       >
         ✕

@@ -55,16 +55,16 @@ export function KnowledgeDrawer({
       <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5">
         <div>
           <h2 className="font-sketch text-lg font-semibold text-[#b7e8ad]">
-            Knowledge Almanac
+            คลังเมล็ด
           </h2>
           <p className="text-[11px] text-[#f3ead8]/65">
-            {discoveredSeeds.length}/{totalPoolSize} Seeds Discovered • {structures.length}/8 Structures Built
+            {discoveredSeeds.length}/{totalPoolSize} เมล็ด • {structures.length}/8 สิ่งปลูกสร้าง
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close knowledge almanac"
+          aria-label="ปิดคลังเมล็ด"
           className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/15 text-[#f3ead8]/85 hover:bg-white/10"
         >
           ✕
@@ -83,7 +83,7 @@ export function KnowledgeDrawer({
               : 'border-white/10 bg-black/20 text-[#f3ead8]/70 hover:bg-white/5'
           }`}
         >
-          Almanac
+          เมล็ด &amp; สูตร
         </button>
         <button
           type="button"
@@ -95,11 +95,11 @@ export function KnowledgeDrawer({
               : 'border-white/10 bg-black/20 text-[#f3ead8]/70 hover:bg-white/5'
           }`}
         >
-          Import &amp; Sync
+          นำเข้า &amp; ซิงค์
         </button>
       </div>
 
-      <div className="thin-scroll flex-1 space-y-5 overflow-y-auto p-4">
+      <div className="thin-scroll flex-1 space-y-4 overflow-y-auto p-4">
         {tab === 'sync' ? (
           <SyncPanel
             customSeedCount={customSeeds.length}
@@ -119,8 +119,8 @@ export function KnowledgeDrawer({
           <>
             {/* Synergy Recipes */}
             <div>
-              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#f6d178]">
-                Synergy Construction Recipes
+              <h3 className="mb-2 text-[11px] font-semibold text-[#f6d178]">
+                สูตรผสมสร้างสิ่งปลูกสร้าง
               </h3>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {SYNERGY_RECIPES.map((recipe) => {
@@ -129,20 +129,16 @@ export function KnowledgeDrawer({
                   return (
                     <div
                       key={recipe.id}
-                      className="rounded-2xl border border-white/10 bg-black/25 p-3"
+                      className="rounded-2xl border border-white/10 bg-black/25 p-2.5"
                     >
                       <div className="mb-1 flex flex-wrap items-center gap-1 text-[10px] font-semibold">
-                        <span style={{ color: sA.color }}>[{sA.name}]</span>
+                        <span style={{ color: sA.color }}>{sA.name}</span>
                         <span className="text-[#f3ead8]/50">+</span>
-                        <span style={{ color: sB.color }}>[{sB.name}]</span>
-                        <span className="text-[#f3ead8]/50">→</span>
+                        <span style={{ color: sB.color }}>{sB.name}</span>
                       </div>
                       <div className="text-xs font-semibold" style={{ color: recipe.color }}>
-                        {recipe.name}
+                        {recipe.shortName}
                       </div>
-                      <p className="mt-1 text-[10px] leading-relaxed text-[#f3ead8]/70">
-                        {recipe.auraDescription}
-                      </p>
                     </div>
                   );
                 })}
@@ -151,12 +147,12 @@ export function KnowledgeDrawer({
 
             {/* Active Plateau Structures */}
             <div>
-              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#9ef2f5]">
-                Active Plateau Structures ({structures.length}/8)
+              <h3 className="mb-2 text-[11px] font-semibold text-[#9ef2f5]">
+                สิ่งปลูกสร้าง ({structures.length}/8)
               </h3>
               {structures.length === 0 ? (
-                <p className="rounded-2xl bg-black/20 p-3 text-xs italic text-[#f3ead8]/60">
-                  Creatures are foraging Knowledge Seeds. Once they combine matching pairs, Tier 1–3 landmarks will rise on the Central Moss Plateau.
+                <p className="rounded-2xl bg-black/20 p-3 text-xs text-[#f3ead8]/55">
+                  ยังไม่มีสิ่งปลูกสร้าง
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -166,14 +162,14 @@ export function KnowledgeDrawer({
                     return (
                       <div
                         key={st.id}
-                        className="rounded-2xl border border-white/10 bg-black/25 p-3"
+                        className="rounded-2xl border border-white/10 bg-black/25 p-2.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-semibold" style={{ color: recipe.color }}>
                             {recipe.shortName}
                           </span>
                           <span className="rounded-full bg-[#f6c768]/20 px-2 py-0.5 text-[10px] font-semibold text-[#f6d178]">
-                            Tier {st.tier}
+                            ขั้น {st.tier}
                           </span>
                         </div>
                         <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-black/45">
@@ -186,8 +182,8 @@ export function KnowledgeDrawer({
                           />
                         </div>
                         <div className="mt-1 flex justify-between text-[10px] text-[#f3ead8]/60">
-                          <span>Integrity {pct}%</span>
-                          <span>Builder {st.builderLineageId}</span>
+                          <span>ความทนทาน {pct}%</span>
+                          <span>{st.builderLineageId}</span>
                         </div>
                       </div>
                     );
@@ -199,8 +195,8 @@ export function KnowledgeDrawer({
             {/* Imported Custom Seeds Pool */}
             {customSeeds.length > 0 && (
               <div data-testid="custom-seeds-catalog">
-                <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#9ef2f5]">
-                  Imported Knowledge Seeds ({customSeeds.length})
+                <h3 className="mb-2 text-[11px] font-semibold text-[#9ef2f5]">
+                  เมล็ดนำเข้า ({customSeeds.length})
                 </h3>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {customSeeds.map((seed) => {
@@ -223,18 +219,13 @@ export function KnowledgeDrawer({
                             <span className="truncate">{seed.label}</span>
                           </span>
                           <span className="shrink-0 font-mono text-[10px] text-[#f3ead8]/65">
-                            ×{count} · {seed.weight.toFixed(1)}
+                            ×{count}
                           </span>
                         </div>
-                        <div className="mt-1 flex items-center justify-between gap-1 text-[9px] uppercase tracking-wide text-[#f3ead8]/55">
+                        <div className="mt-1 flex items-center justify-between gap-1 text-[9px] text-[#f3ead8]/55">
                           <span>{seed.category}</span>
-                          <span>{seed.source}</span>
+                          <span>w:{seed.weight.toFixed(1)}</span>
                         </div>
-                        {seed.traits && seed.traits.length > 0 && (
-                          <div className="mt-1 text-[9px] text-[#f3ead8]/65">
-                            Traits: {seed.traits.join(', ')}
-                          </div>
-                        )}
                       </div>
                     );
                   })}
@@ -244,8 +235,8 @@ export function KnowledgeDrawer({
 
             {/* Starter Seeds Catalog */}
             <div>
-              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#f3ead8]/70">
-                Starter Knowledge Seeds (10)
+              <h3 className="mb-2 text-[11px] font-semibold text-[#f3ead8]/75">
+                เมล็ดพื้นฐาน (10)
               </h3>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {STARTER_SEEDS.map((seed) => {
@@ -270,11 +261,8 @@ export function KnowledgeDrawer({
                           ×{count}
                         </span>
                       </div>
-                      <p className="mt-1 text-[10px] leading-snug text-[#f3ead8]/70">
-                        {seed.description}
-                      </p>
-                      <div className="mt-1 text-[9px] uppercase tracking-wide text-[#f3ead8]/50">
-                        Affinity: {seed.morphologyAffinity}
+                      <div className="mt-1 text-[9px] text-[#f3ead8]/55">
+                        {seed.morphologyAffinity}
                       </div>
                     </div>
                   );

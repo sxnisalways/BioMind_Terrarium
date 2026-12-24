@@ -93,7 +93,7 @@ export function App() {
         const result = applyOfflineCatchup(state, elapsedMs, catchupWeather);
         const mins = Math.max(1, Math.round(result.simulatedSec / 60));
         toast = {
-          message: `Welcome back — caught up ${mins >= 60 ? `${(mins / 60).toFixed(1)}h` : `${mins}m`} offline (${result.stepsRun} steps in ${result.durationMs.toFixed(1)}ms).`,
+          message: `ยินดีต้อนรับกลับ — อัปเดตเวลาที่หายไป ${mins >= 60 ? `${(mins / 60).toFixed(1)} ชม.` : `${mins} นาที`}`,
           tone: 'info',
         };
       }
@@ -736,6 +736,8 @@ export function App() {
       {selectedBot && (
         <BotInspector
           bot={selectedBot}
+          weather={effectiveWeather}
+          simTimeSec={state.simTimeSec}
           customSeeds={state.customSeeds}
           onExportCheckpoint={(bot) => handleExportBotCheckpoint(bot, 'terrarium_bot')}
           onClose={() => setSelectedBotId(null)}

@@ -14,6 +14,7 @@ import {
   getPlateauSurfaceY,
 } from './ecoZones';
 import { deriveMorphology, drawCreature, type GlowSpriteMap } from './morphology';
+import { selectVisibleThoughtBubbles } from './thoughts';
 import type {
   CameraState,
   FloatingSpore,
@@ -285,6 +286,9 @@ export class TerrariumRenderer {
     ctx.beginPath();
     ctx.arc(DOME_CX, DOME_CY, DOME_RADIUS - 3.5, 0, Math.PI * 2);
     ctx.stroke();
+
+    // 14. Subtle Floating Thai Thought Bubbles (max 2 total, pure vector ink)
+    this.drawThoughtBubbles(ctx, viewportW, viewportH, camera, state, weather, selectedBotId, timeSec);
 
     ctx.restore(); // end camera transform
   }
@@ -1438,5 +1442,137 @@ export class TerrariumRenderer {
     ctx.beginPath();
     ctx.arc(DOME_CX, DOME_CY, DOME_RADIUS - 26, Math.PI * 1.12, Math.PI * 1.46);
     ctx.stroke();
+  }
+
+  private drawThoughtBubbles(
+    ctx: CanvasRenderingContext2D,
+    viewportW: number,
+    viewportH: number,
+    camera: CameraState,
+    state: TerrariumState,
+    weather: WeatherData,
+    selectedBotId: string | null,
+    timeSec: number,
+  ): void {
+    const bubbles = selectVisibleThoughtBubbles(state.bots, selectedBotId, timeSec, {
+      weather,
+      customSeeds: state.customSeeds,
+      simTimeSec: timeSec,
+    });
+    if (bubbles.length === 0) return;
+
+    const zoom = Math.max(0.25, camera.zoom);
+    const invZoom = 1 / zoom;
+    const screenHalfW = viewportW * 0.5;
+    const screenHalfH = viewportH * 0.5;
+    const viewMinX = camera.x - (screenHalfW - 14) * invZoom;
+    const viewMaxX = camera.x + (screenHalfW - 14) * invZoom;
+    const viewMinY = camera.y - (screenHalfH - 72) * invZoom;
+    const viewMaxY = camera.y + (screenHalfH - 86) * invZoom;
+
+    ctx.save();
+    ctx.font = '600 13.5px "Noto Sans Thai", "Sarabun", "Thonburi", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const bubble of bubbles) {
+      const bot = state.bots.find((b) => b.id === bubble.botId);
+      if (!bot) continue;
+
+      const text = bubble.text;
+      const metrics = ctx.measureText(text);
+      const padX = 12;
+      const pillW = Math.max(68, Math.min(250, metrics.width + padX * 2));
+      const pillH = 28;
+      const halfW = pillW * 0.5;
+      const halfH = pillH * 0.5;
+      const radius = 14;
+
+      // Gentle float above creature head
+      const morphScale = deriveMorphology(bot).scale;
+      const bob = Math.sin(timeSec * 2.2 + bot.walkPhase * 0.25) * 2.5;
+      let cx = bot.x;
+      let cy = bot.y - morphScale * 1.15 - 32 + bob;
+
+      // Clamp within viewport edges (leaves room for top HUD & bottom dock)
+      cx = Math.max(viewMinX + halfW, Math.min(viewMaxX - halfW, cx));
+      cy = Math.max(viewMinY + halfH, Math.min(viewMaxY - halfH, cy));
+
+      // Clamp within circular glass dome boundary
+      const maxDomeDist = DOME_RADIUS - Math.max(halfW * 0.68, halfH + 14);
+      const dx = cx - DOME_CX;
+      const dy = cy - DOME_CY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxDomeDist && dist > 0.001) {
+        cx = DOME_CX + (dx / dist) * maxDomeDist;
+        cy = DOME_CY + (dy / dist) * maxDomeDist;
+      }
+
+      const x = cx - halfW;
+      const y = cy - halfH;
+
+      ctx.save();
+      ctx.globalAlpha = bubble.alpha;
+
+      // Hand-drawn tiny thought dots connecting pill to bot head
+      const dotStartX = bot.x + Math.max(-halfW + 14, Math.min(halfW - 14, cx - bot.x)) * -0.25;
+      const dot1X = (cx + dotStartX) * 0.5;
+      const dot1Y = cy + halfH + 6;
+      const dot2X = bot.x + (cx - bot.x) * 0.28;
+      const dot2Y = Math.min(bot.y - morphScale * 0.85, dot1Y + 8);
+
+      ctx.fillStyle = bubble.isSelected ? 'rgba(255, 249, 232, 0.96)' : 'rgba(248, 241, 224, 0.90)';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = bubble.isSelected ? 1.8 : 1.3;
+
+      ctx.beginPath();
+      ctx.arc(dot2X, dot2Y, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(dot1X, dot1Y, 4.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Parchment rounded pill
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.lineTo(x + pillW - radius, y);
+      ctx.quadraticCurveTo(x + pillW, y, x + pillW, y + radius);
+      ctx.lineTo(x + pillW, y + pillH - radius);
+      ctx.quadraticCurveTo(x + pillW, y + pillH, x + pillW - radius, y + pillH);
+      ctx.lineTo(x + radius, y + pillH);
+      ctx.quadraticCurveTo(x, y + pillH, x, y + pillH - radius);
+      ctx.lineTo(x, y + radius);
+      ctx.quadraticCurveTo(x, y, x + radius, y);
+      ctx.closePath();
+
+      // Subtle warm highlight offset for selected bubble
+      ctx.fillStyle = bubble.isSelected ? 'rgba(255, 249, 232, 0.96)' : 'rgba(248, 241, 224, 0.90)';
+      ctx.fill();
+
+      ctx.strokeStyle = bubble.isSelected ? '#232026' : 'rgba(35, 32, 38, 0.82)';
+      ctx.lineWidth = bubble.isSelected ? 2.1 : 1.55;
+      ctx.stroke();
+
+      // Warm accent inner underline on selected bubble
+      if (bubble.isSelected) {
+        ctx.strokeStyle = 'rgba(232, 178, 72, 0.65)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y + pillH - 2.6);
+        ctx.lineTo(x + pillW - radius, y + pillH - 2.6);
+        ctx.stroke();
+      }
+
+      // Crisp dark ink Thai text
+      ctx.fillStyle = '#232026';
+      ctx.fillText(text, cx, cy + 0.5, pillW - 14);
+
+      ctx.restore();
+    }
+
+    ctx.restore();
   }
 }

@@ -28,6 +28,11 @@ import {
   type BrainCheckpointV1,
   type RngFn,
 } from './neural';
+import {
+  THOUGHT_COOLDOWN_MAX_SEC,
+  THOUGHT_COOLDOWN_MIN_SEC,
+  deriveBotThought,
+} from './thoughts';
 import type {
   Bot,
   CustomKnowledgeSeed,
@@ -831,12 +836,17 @@ export function stepSimulation(
       }
     }
 
+    let forceThoughtRefresh = false;
+
     // Collect nearby Knowledge Seed spores
     for (let j = state.spores.length - 1; j >= 0; j--) {
       const sp = state.spores[j];
       if (Math.hypot(bot.x - sp.x, bot.y - sp.y) <= 32) {
         bot.seedCountTotal += 1;
         bot.energy = Math.min(bot.maxEnergy, bot.energy + 18);
+        bot.lastThoughtSeedId = sp.seedId;
+        bot.recentAction = 'seed_pickup';
+        forceThoughtRefresh = true;
         if (!bot.seedsCollected.includes(sp.seedId)) {
           bot.seedsCollected.push(sp.seedId);
         }
@@ -859,10 +869,13 @@ export function stepSimulation(
         // Synergy structure construction check
         const recipe = findSynergyRecipe(bot.seedsCollected);
         if (recipe && (interactSignal > -0.35 || bot.seedCountTotal >= 2)) {
+          const prevMerges = state.totalMerges;
           const built = tryPlaceOrUpgradeStructure(state, recipe.id, bot.x, bot.lineageId);
           if (built) {
             bot.structureWork += 1;
             bot.experience.buildExperience += 0.25;
+            bot.recentAction = state.totalMerges > prevMerges ? 'upgrading' : 'building';
+            forceThoughtRefresh = true;
             bot.genome.morphology.pincerPotential = Math.min(
               1,
               bot.genome.morphology.pincerPotential + 0.12,
@@ -874,6 +887,42 @@ export function stepSimulation(
           }
         }
       }
+    }
+
+    // Update live Thai thought smoothly with cooldown (or immediately on key events)
+    bot.thoughtCooldownSec = (bot.thoughtCooldownSec ?? 0) - dt;
+    const majorWeatherSpike = rainNorm >= 0.45 || pm25Norm >= 0.42;
+    if (
+      forceThoughtRefresh ||
+      !bot.thoughtText ||
+      bot.thoughtCooldownSec <= 0 ||
+      (majorWeatherSpike && bot.thoughtCooldownSec < THOUGHT_COOLDOWN_MIN_SEC * 0.5)
+    ) {
+      if (!forceThoughtRefresh) {
+        if (isResting) {
+          bot.recentAction = 'resting';
+        } else if (majorWeatherSpike && shelter) {
+          bot.recentAction = 'shelter';
+        } else if (Math.hypot(driveX, driveY) > 0.6) {
+          bot.recentAction = 'exploring';
+        } else if (bot.energy < 34) {
+          bot.recentAction = 'foraging';
+        } else {
+          bot.recentAction = 'idle';
+        }
+      }
+      const thought = deriveBotThought(bot, {
+        weather,
+        nearestStructure: shelter,
+        customSeeds: state.customSeeds,
+        simTimeSec: state.simTimeSec,
+        recentAction: bot.recentAction,
+      });
+      bot.thoughtText = thought.bubble;
+      bot.thoughtDetail = thought.detail;
+      bot.thoughtCooldownSec =
+        THOUGHT_COOLDOWN_MIN_SEC +
+        rng() * (THOUGHT_COOLDOWN_MAX_SEC - THOUGHT_COOLDOWN_MIN_SEC);
     }
 
     // Recompute fitness score

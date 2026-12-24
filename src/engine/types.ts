@@ -151,7 +151,22 @@ export interface Bot {
   lastActivation: NeuralActivationSnapshot;
   birthTimeSec: number;
   retiredReason?: string;
+  recentAction?: BotRecentAction;
+  thoughtText?: string;
+  thoughtDetail?: string;
+  thoughtCooldownSec?: number;
+  lastThoughtSeedId?: SeedId;
 }
+
+export type BotRecentAction =
+  | 'idle'
+  | 'foraging'
+  | 'seed_pickup'
+  | 'building'
+  | 'upgrading'
+  | 'resting'
+  | 'exploring'
+  | 'shelter';
 
 export interface FloatingSpore {
   id: string;

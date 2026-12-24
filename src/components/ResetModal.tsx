@@ -14,10 +14,10 @@ export function ResetModal({ onCancel, onConfirm }: ResetModalProps) {
     >
       <div className="hud-glass w-full max-w-sm rounded-3xl p-5 text-[#f3ead8]">
         <h2 id="reset-modal-title" className="font-sketch text-lg font-semibold text-[#f6d178]">
-          Reset Terrarium World?
+          เริ่มโดมใหม่ไหม?
         </h2>
         <p className="mt-2 text-xs leading-relaxed text-[#f3ead8]/80">
-          This clears all saved lineages, discovered Knowledge Seeds, and erected plateau structures, restarting with fresh Generation-0 oval prototypes.
+          ข้อมูลสายพันธุ์ เมล็ด และสิ่งปลูกสร้างจะถูกล้าง แล้วเริ่มใหม่จากรุ่น 0
         </p>
         <div className="mt-4 flex gap-2">
           <button
@@ -25,7 +25,7 @@ export function ResetModal({ onCancel, onConfirm }: ResetModalProps) {
             onClick={onCancel}
             className="flex min-h-[44px] flex-1 items-center justify-center rounded-2xl border border-white/15 bg-white/5 text-xs font-semibold text-[#f3ead8] hover:bg-white/10"
           >
-            Cancel
+            ยกเลิก
           </button>
           <button
             type="button"
@@ -33,7 +33,7 @@ export function ResetModal({ onCancel, onConfirm }: ResetModalProps) {
             onClick={onConfirm}
             className="flex min-h-[44px] flex-1 items-center justify-center rounded-2xl bg-[#d46f6f] text-xs font-semibold text-white hover:bg-[#e07d7d]"
           >
-            Reset World
+            รีเซ็ตเลย
           </button>
         </div>
       </div>
