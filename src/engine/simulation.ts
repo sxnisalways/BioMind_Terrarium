@@ -6,17 +6,25 @@ import {
   getRecipeByKind,
 } from '../data/starterSeeds';
 import {
+  ALL_STRUCTURE_ZONES,
   BASIN_FLOOR_Y,
   DOME_CX,
   DOME_CY,
   PLATEAU_MAX_X,
   PLATEAU_MIN_X,
+  WORLD_SCALE,
+  ZONE_STRUCTURE_CAPS,
+  clampStructureXToZone,
   clampToDome,
   getBasinWaterSurfaceY,
   getDomeInnerSpanAtY,
   getPlateauSurfaceY,
+  getStructureAnchorY,
+  getStructureZoneAt,
+  getStructureZoneBounds,
   getZoneAt,
   getZoneExposure,
+  migrateLegacyCoord,
 } from './ecoZones';
 import {
   cloneGenome,
@@ -33,30 +41,38 @@ import {
   THOUGHT_COOLDOWN_MIN_SEC,
   deriveBotThought,
 } from './thoughts';
-import type {
-  Bot,
-  CustomKnowledgeSeed,
-  FloatingSpore,
-  Genome,
-  LineageRecord,
-  NutrientDroplet,
-  OfflineCatchupResult,
-  SeedId,
-  Structure,
-  StructureKind,
-  TerrariumState,
-  WeatherData,
+import {
+  MAX_ARCHIVE,
+  MAX_BOTS,
+  MAX_STRUCTURES,
+  MIN_BOTS,
+  type Bot,
+  type CustomKnowledgeSeed,
+  type FloatingSpore,
+  type Genome,
+  type LineageRecord,
+  type NutrientDroplet,
+  type OfflineCatchupResult,
+  type SeedId,
+  type Structure,
+  type StructureKind,
+  type StructureZoneId,
+  type TerrariumState,
+  type WeatherData,
 } from './types';
 
-export const MIN_ACTIVE_BOTS = 3;
-export const MAX_ACTIVE_BOTS = 16;
-export const MAX_LINEAGE_ARCHIVE = 50;
-export const MAX_ACTIVE_STRUCTURES = 8;
-export const MAX_STRUCTURE_TIER = 3;
-export const STRUCTURE_MERGE_DISTANCE = 54;
+export { MAX_ARCHIVE, MAX_BOTS, MAX_STRUCTURES, MIN_BOTS, ZONE_STRUCTURE_CAPS };
+
+export const MIN_ACTIVE_BOTS = MIN_BOTS;
+export const MAX_ACTIVE_BOTS = MAX_BOTS;
+export const MAX_LINEAGE_ARCHIVE = MAX_ARCHIVE;
+export const MAX_ACTIVE_STRUCTURES = MAX_STRUCTURES;
+export const MAX_STRUCTURE_TIER = 4;
+export const STRUCTURE_MERGE_DISTANCE = Math.round(48 * WORLD_SCALE);
+export const STRUCTURE_MIN_SPACING = Math.round(30 * WORLD_SCALE);
 export const MAX_OFFLINE_CATCHUP_MS = 24 * 60 * 60 * 1000;
-export const MAX_SPORES = 10;
-export const MAX_NUTRIENTS = 18;
+export const MAX_SPORES = 14;
+export const MAX_NUTRIENTS = 24;
 
 const DEFAULT_MAX_ENERGY = 100;
 const BASE_LIFESPAN_SEC = 210;
@@ -94,10 +110,10 @@ export function createBot(
   },
 ): Bot {
   const rng = options?.rng ?? Math.random;
-  const x = options?.x ?? DOME_CX + (rng() - 0.5) * 320;
+  const x = options?.x ?? DOME_CX + (rng() - 0.5) * 320 * WORLD_SCALE;
   const surfaceY = getPlateauSurfaceY(x);
   const y = options?.y ?? surfaceY - 18 - rng() * 14;
-  const clamped = clampToDome(x, y, 42);
+  const clamped = clampToDome(x, y, 48);
   const genome = options?.genome
     ? cloneGenome(options.genome)
     : createRandomGenome(rng, true);
@@ -175,16 +191,16 @@ export function spawnSpore(
   fromTopCanopy = false,
 ): FloatingSpore {
   const seedId = explicitSeedId ?? pickWeightedSeedId(state, rng);
-  const x = DOME_CX + (rng() - 0.5) * (fromTopCanopy ? 480 : 560);
-  const y = fromTopCanopy ? 128 + rng() * 68 : 148 + rng() * 140;
-  const clamped = clampToDome(x, y, 52);
+  const x = DOME_CX + (rng() - 0.5) * (fromTopCanopy ? 480 : 560) * WORLD_SCALE;
+  const y = (fromTopCanopy ? 128 + rng() * 68 : 148 + rng() * 140) * WORLD_SCALE;
+  const clamped = clampToDome(x, y, 56);
   return {
     id: allocId(state, 'spore'),
     seedId,
     x: clamped.x,
     y: clamped.y,
-    vx: (rng() - 0.5) * 16,
-    vy: fromTopCanopy ? 16 + rng() * 12 : 8 + rng() * 9,
+    vx: (rng() - 0.5) * 18,
+    vy: fromTopCanopy ? 18 + rng() * 14 : 9 + rng() * 10,
     swayOffset: rng() * Math.PI * 2,
     ageSec: 0,
   };
@@ -197,9 +213,9 @@ export function spawnNutrient(
   energyValue = 22,
   rng: RngFn = Math.random,
 ): NutrientDroplet {
-  const nx = x ?? PLATEAU_MIN_X + 60 + rng() * (PLATEAU_MAX_X - PLATEAU_MIN_X - 120);
+  const nx = x ?? PLATEAU_MIN_X + 90 + rng() * (PLATEAU_MAX_X - PLATEAU_MIN_X - 180);
   const ny = y ?? getPlateauSurfaceY(nx) - 10 - rng() * 16;
-  const clamped = clampToDome(nx, ny, 38);
+  const clamped = clampToDome(nx, ny, 48);
   return {
     id: allocId(state, 'nut'),
     x: clamped.x,
@@ -233,13 +249,17 @@ export function createInitialState(rng: RngFn = Math.random): TerrariumState {
     sporeSpawnTimer: 3.5,
     nutrientSpawnTimer: 4.0,
     soundPulseTimer: 0,
+    globalBuffLevel: 0,
+    filterBonus: 0,
+    waterRetentionBonus: 0,
+    worldScale: WORLD_SCALE,
   };
 
-  // Seed 5 initial Gen-0 minimal oval prototypes spread across the Central Moss Plateau
-  const startXs = [415, 510, 600, 690, 785];
+  // Seed 5 initial Gen-0 minimal oval prototypes spread across the expanded 1.5x Moss Plateau
+  const startXs = [415, 510, 600, 690, 785].map((lx) => Math.round(lx * WORLD_SCALE));
   for (const sx of startXs) {
     const bot = createBot(state, {
-      x: sx + (rng() - 0.5) * 20,
+      x: sx + (rng() - 0.5) * 28,
       generation: 0,
       energy: 86,
       rng,
@@ -250,10 +270,10 @@ export function createInitialState(rng: RngFn = Math.random): TerrariumState {
   state.bestHistoricalGenome = cloneGenome(state.bots[0].genome);
 
   // Start with gentle floating spores & nutrient motes for immediate visual life
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     state.spores.push(spawnSpore(state, rng));
   }
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     state.nutrients.push(spawnNutrient(state, undefined, undefined, 24, rng));
   }
 
@@ -354,15 +374,70 @@ export function enforcePopulationBounds(state: TerrariumState, rng: RngFn = Math
   return { birthsDelta, archiveDelta };
 }
 
+export function getStructureZoneCounts(state: TerrariumState): Record<StructureZoneId, number> {
+  const counts: Record<StructureZoneId, number> = {
+    left_ledge: 0,
+    plateau: 0,
+    right_ledge: 0,
+    basin_underground: 0,
+  };
+  for (const s of state.structures) {
+    const z = s.zone ?? getStructureZoneAt(s.x, s.y);
+    counts[z] += 1;
+  }
+  return counts;
+}
+
+export function grantGlobalEcosystemBuff(state: TerrariumState): number {
+  const nextLevel = (state.globalBuffLevel ?? 0) + 1;
+  state.globalBuffLevel = nextLevel;
+  state.filterBonus = Math.min(0.6, (state.filterBonus ?? 0) + 0.03);
+  state.waterRetentionBonus = Math.min(0.6, (state.waterRetentionBonus ?? 0) + 0.03);
+  return nextLevel;
+}
+
+function findAvailableXInZone(
+  state: TerrariumState,
+  zone: StructureZoneId,
+  preferredX: number,
+): number {
+  const bounds = getStructureZoneBounds(zone);
+  const clamped = clampStructureXToZone(zone, preferredX);
+  const existing = state.structures.filter(
+    (s) => (s.zone ?? getStructureZoneAt(s.x, s.y)) === zone,
+  );
+  if (existing.every((s) => Math.abs(s.x - clamped) >= STRUCTURE_MIN_SPACING)) {
+    return clamped;
+  }
+  const cap = ZONE_STRUCTURE_CAPS[zone];
+  const slots = Math.max(cap, 4);
+  let bestX = clamped;
+  let bestMinDist = -1;
+  for (let i = 0; i < slots; i++) {
+    const candidate =
+      bounds.minX + ((bounds.maxX - bounds.minX) * (i + 0.5)) / slots;
+    const minDist = existing.reduce(
+      (acc, s) => Math.min(acc, Math.abs(s.x - candidate)),
+      Number.POSITIVE_INFINITY,
+    );
+    if (minDist > bestMinDist) {
+      bestMinDist = minDist;
+      bestX = candidate;
+    }
+  }
+  return bestX;
+}
+
 export function createStructure(
   state: TerrariumState,
   kind: StructureKind,
   x: number,
   builderLineageId: string,
-  tier: 1 | 2 | 3 = 1,
+  tier: 1 | 2 | 3 | 4 = 1,
+  zone: StructureZoneId = 'plateau',
 ): Structure {
-  const clampedX = Math.max(PLATEAU_MIN_X + 65, Math.min(PLATEAU_MAX_X - 65, x));
-  const y = getPlateauSurfaceY(clampedX);
+  const clampedX = clampStructureXToZone(zone, x);
+  const y = getStructureAnchorY(zone, clampedX, state.waterLevel);
   const maxIntegrity = 100 + (tier - 1) * 45;
   return {
     id: allocId(state, 'str'),
@@ -370,6 +445,7 @@ export function createStructure(
     x: clampedX,
     y,
     tier,
+    zone,
     integrity: maxIntegrity,
     maxIntegrity,
     lastVisitedSec: state.simTimeSec,
@@ -380,31 +456,39 @@ export function createStructure(
 }
 
 /**
- * Compound upgrade merging: adjacent same-kind structures fuse
- * Tier 1 -> Tier 2 -> Tier 3 Landmark, and spatial ceiling caps count <= 8.
+ * Compound upgrade merging: adjacent same-kind structures in the same zone fuse
+ * Tier 1 -> Tier 2 -> Tier 3 -> Tier 4 Master, and global spatial ceiling caps count <= 24.
  */
 export function mergeAdjacentStructures(state: TerrariumState): number {
+  if (state.structures.length < 2) return 0;
   let merges = 0;
   let mergedInPass = true;
   let guard = 0;
 
-  while (mergedInPass && guard < 12) {
+  while (mergedInPass && guard < 24) {
     mergedInPass = false;
     guard += 1;
     for (let i = 0; i < state.structures.length; i++) {
       const a = state.structures[i];
+      const zoneA = a.zone ?? getStructureZoneAt(a.x, a.y);
+      a.zone = zoneA;
       for (let j = i + 1; j < state.structures.length; j++) {
         const b = state.structures[j];
-        if (a.kind !== b.kind) continue;
+        const zoneB = b.zone ?? getStructureZoneAt(b.x, b.y);
+        b.zone = zoneB;
+        if (a.kind !== b.kind || zoneA !== zoneB) continue;
         const dist = Math.hypot(a.x - b.x, a.y - b.y);
-        if (dist <= STRUCTURE_MERGE_DISTANCE && (a.tier < MAX_STRUCTURE_TIER || b.tier < MAX_STRUCTURE_TIER)) {
+        if (
+          dist <= STRUCTURE_MERGE_DISTANCE &&
+          (a.tier < MAX_STRUCTURE_TIER || b.tier < MAX_STRUCTURE_TIER)
+        ) {
           const nextTier = Math.min(
             MAX_STRUCTURE_TIER,
             Math.max(a.tier, b.tier) + 1,
-          ) as 1 | 2 | 3;
+          ) as 1 | 2 | 3 | 4;
           a.tier = nextTier;
-          a.x = (a.x + b.x) * 0.5;
-          a.y = getPlateauSurfaceY(a.x);
+          a.x = clampStructureXToZone(zoneA, (a.x + b.x) * 0.5);
+          a.y = getStructureAnchorY(zoneA, a.x, state.waterLevel);
           a.maxIntegrity = 100 + (nextTier - 1) * 45;
           a.integrity = Math.min(a.maxIntegrity, Math.max(a.integrity, b.integrity) + 55);
           a.lastVisitedSec = state.simTimeSec;
@@ -419,9 +503,33 @@ export function mergeAdjacentStructures(state: TerrariumState): number {
     }
   }
 
-  // Enforce global spatial ceiling of 8 active structures
+  // Enforce per-zone budgets (4 / 8 / 4 / 8)
+  for (const zone of ALL_STRUCTURE_ZONES) {
+    const cap = ZONE_STRUCTURE_CAPS[zone];
+    while (true) {
+      const indices: number[] = [];
+      for (let i = 0; i < state.structures.length; i++) {
+        const z = state.structures[i].zone ?? getStructureZoneAt(state.structures[i].x, state.structures[i].y);
+        if (z === zone) indices.push(i);
+      }
+      if (indices.length <= cap) break;
+      let worstIdx = indices[0];
+      let worstScore = Number.POSITIVE_INFINITY;
+      for (const idx of indices) {
+        const s = state.structures[idx];
+        const score = s.integrity + s.tier * 30;
+        if (score < worstScore) {
+          worstScore = score;
+          worstIdx = idx;
+        }
+      }
+      const [removed] = state.structures.splice(worstIdx, 1);
+      state.nutrients.push(spawnNutrient(state, removed.x, removed.y - 14, 24));
+    }
+  }
+
+  // Enforce global spatial ceiling of 24 active structures
   while (state.structures.length > MAX_ACTIVE_STRUCTURES) {
-    // Prefer merging same kind if any pair exists even slightly farther apart
     let lowestIdx = 0;
     let lowestIntegrity = Number.POSITIVE_INFINITY;
     for (let i = 0; i < state.structures.length; i++) {
@@ -444,41 +552,107 @@ export function tryPlaceOrUpgradeStructure(
   kind: StructureKind,
   x: number,
   builderLineageId: string,
+  preferredZone?: StructureZoneId,
 ): Structure | null {
-  const clampedX = Math.max(PLATEAU_MIN_X + 65, Math.min(PLATEAU_MAX_X - 65, x));
+  const zoneCounts = getStructureZoneCounts(state);
+  let targetZone: StructureZoneId = preferredZone ?? 'plateau';
+
+  if (!preferredZone) {
+    // Distribute organically across zones based on x / structure kind if plateau fills
+    const inferred: StructureZoneId =
+      x < DOME_CX - 280 * WORLD_SCALE
+        ? 'left_ledge'
+        : x > DOME_CX + 280 * WORLD_SCALE
+          ? 'right_ledge'
+          : kind === 'moss_filter_tower' || kind === 'rain_dome'
+            ? zoneCounts.plateau < ZONE_STRUCTURE_CAPS.plateau
+              ? 'plateau'
+              : 'basin_underground'
+            : 'plateau';
+    targetZone = inferred;
+  }
+
+  const targetX = clampStructureXToZone(targetZone, x);
   const nearSame = state.structures.find(
-    (s) => s.kind === kind && Math.abs(s.x - clampedX) <= STRUCTURE_MERGE_DISTANCE,
+    (s) =>
+      s.kind === kind &&
+      (s.zone ?? getStructureZoneAt(s.x, s.y)) === targetZone &&
+      Math.abs(s.x - targetX) <= STRUCTURE_MERGE_DISTANCE,
   );
   if (nearSame) {
     if (nearSame.tier < MAX_STRUCTURE_TIER) {
-      nearSame.tier = (nearSame.tier + 1) as 1 | 2 | 3;
+      nearSame.tier = (nearSame.tier + 1) as 1 | 2 | 3 | 4;
       nearSame.maxIntegrity = 100 + (nearSame.tier - 1) * 45;
       nearSame.integrity = nearSame.maxIntegrity;
       state.totalMerges += 1;
     } else {
       nearSame.integrity = Math.min(nearSame.maxIntegrity, nearSame.integrity + 35);
+      grantGlobalEcosystemBuff(state);
     }
     nearSame.lastVisitedSec = state.simTimeSec;
     return nearSame;
   }
 
-  if (state.structures.length >= MAX_ACTIVE_STRUCTURES) {
-    // Refresh lowest matching structure if one exists instead of exceeding ceiling
-    const sameAny = state.structures.find(
-      (s) => s.kind === kind && s.tier < MAX_STRUCTURE_TIER,
+  // If preferred zone is full (when caller did not lock explicitly to an already-full zone)
+  // look for another zone with remaining capacity as long as global cap < 24.
+  if (
+    state.structures.length < MAX_ACTIVE_STRUCTURES &&
+    zoneCounts[targetZone] >= ZONE_STRUCTURE_CAPS[targetZone] &&
+    !preferredZone
+  ) {
+    const openZone = ALL_STRUCTURE_ZONES.find(
+      (z) => zoneCounts[z] < ZONE_STRUCTURE_CAPS[z],
     );
-    if (sameAny) {
-      sameAny.tier = (sameAny.tier + 1) as 1 | 2 | 3;
-      sameAny.maxIntegrity = 100 + (sameAny.tier - 1) * 45;
-      sameAny.integrity = sameAny.maxIntegrity;
-      sameAny.lastVisitedSec = state.simTimeSec;
-      state.totalMerges += 1;
-      return sameAny;
+    if (openZone) {
+      targetZone = openZone;
     }
-    return null;
   }
 
-  const created = createStructure(state, kind, clampedX, builderLineageId, 1);
+  // Zero-Wasted-Knowledge Overflow Loop: zone full or global 24 cap reached
+  if (
+    state.structures.length >= MAX_ACTIVE_STRUCTURES ||
+    zoneCounts[targetZone] >= ZONE_STRUCTURE_CAPS[targetZone]
+  ) {
+    const upgradableSame = state.structures.find(
+      (s) =>
+        s.kind === kind &&
+        (preferredZone ? (s.zone ?? getStructureZoneAt(s.x, s.y)) === preferredZone : true) &&
+        s.tier < MAX_STRUCTURE_TIER,
+    );
+    if (upgradableSame) {
+      upgradableSame.tier = (upgradableSame.tier + 1) as 1 | 2 | 3 | 4;
+      upgradableSame.maxIntegrity = 100 + (upgradableSame.tier - 1) * 45;
+      upgradableSame.integrity = upgradableSame.maxIntegrity;
+      upgradableSame.lastVisitedSec = state.simTimeSec;
+      state.totalMerges += 1;
+      return upgradableSame;
+    }
+
+    const upgradableAny = state.structures.find(
+      (s) => s.tier < MAX_STRUCTURE_TIER,
+    );
+    if (upgradableAny && !preferredZone) {
+      upgradableAny.tier = (upgradableAny.tier + 1) as 1 | 2 | 3 | 4;
+      upgradableAny.maxIntegrity = 100 + (upgradableAny.tier - 1) * 45;
+      upgradableAny.integrity = upgradableAny.maxIntegrity;
+      upgradableAny.lastVisitedSec = state.simTimeSec;
+      state.totalMerges += 1;
+      return upgradableAny;
+    }
+
+    // All slots full and max tier reached -> convert into permanent global ecosystem buff
+    grantGlobalEcosystemBuff(state);
+    const refreshed =
+      state.structures.find((s) => s.kind === kind) ?? state.structures[0] ?? null;
+    if (refreshed) {
+      refreshed.integrity = refreshed.maxIntegrity;
+      refreshed.lastVisitedSec = state.simTimeSec;
+    }
+    return refreshed;
+  }
+
+  const placedX = findAvailableXInZone(state, targetZone, targetX);
+  const created = createStructure(state, kind, placedX, builderLineageId, 1, targetZone);
   state.structures.push(created);
   mergeAdjacentStructures(state);
   return created;
@@ -572,7 +746,11 @@ export function stepSimulation(
   // Dynamic Underground Root Basin water level
   const hasRainDome = state.structures.some((s) => s.kind === 'rain_dome');
   const rainGain = weather.precipitationMm * 0.0032 + (hasRainDome ? 0.0018 : 0);
-  const evaporation = weather.precipitationMm < 0.2 ? 0.0016 + (weather.isDay ? 0.001 : 0) : 0;
+  const retentionFactor = Math.max(0.35, 1 - (state.waterRetentionBonus ?? 0));
+  const evaporation =
+    weather.precipitationMm < 0.2
+      ? (0.0016 + (weather.isDay ? 0.001 : 0)) * retentionFactor
+      : 0;
   state.waterLevel = Math.max(0.15, Math.min(1.0, state.waterLevel + (rainGain - evaporation) * dt));
 
   // Spawn drifting Knowledge Seed spores in Sky Canopy
@@ -725,14 +903,17 @@ export function stepSimulation(
       bot.vx = -Math.abs(bot.vx) * 0.65;
     }
 
-    // Keep within vertical biome range (Sky floor y=155 .. Basin floor)
-    nextY = Math.max(155, Math.min(BASIN_FLOOR_Y - 26, Math.max(nextY, DOME_CY - 355)));
-    if (nextY > basinWaterY && Math.abs(nextX - DOME_CX) < 190) {
+    // Keep within vertical biome range (Sky floor .. Basin floor)
+    nextY = Math.max(
+      Math.round(155 * WORLD_SCALE),
+      Math.min(BASIN_FLOOR_Y - Math.round(26 * WORLD_SCALE), Math.max(nextY, DOME_CY - Math.round(355 * WORLD_SCALE))),
+    );
+    if (nextY > basinWaterY && Math.abs(nextX - DOME_CX) < Math.round(190 * WORLD_SCALE)) {
       // Float serenely near water surface in Underground Root Basin
-      nextY = Math.min(nextY, basinWaterY + 12);
+      nextY = Math.min(nextY, basinWaterY + 14);
     }
 
-    const domeCheck = clampToDome(nextX, nextY, 44);
+    const domeCheck = clampToDome(nextX, nextY, Math.round(44 * WORLD_SCALE));
     nextX = domeCheck.x;
     nextY = domeCheck.y;
 
@@ -1023,7 +1204,7 @@ export function applyOfflineCatchup(
   const beforeArchive = state.lineageArchive.length;
 
   // Cap simulation steps to keep headless 24h catch-up fast (< 50ms on mobile & desktop).
-  const targetSteps = Math.min(180, Math.max(1, Math.ceil(simulatedSec / 6)));
+  const targetSteps = Math.min(100, Math.max(1, Math.ceil(simulatedSec / 6)));
   const perStepEffectiveSec = simulatedSec / targetSteps;
 
   for (let s = 0; s < targetSteps; s++) {
@@ -1152,8 +1333,8 @@ export function injectBrainCheckpointBot(
   const nextGen = Math.max(checkpoint.generation, state.maxGeneration) + 1;
 
   const injected = createBot(state, {
-    x: DOME_CX + (rng() - 0.5) * 140,
-    y: 440,
+    x: DOME_CX + (rng() - 0.5) * 140 * WORLD_SCALE,
+    y: Math.round(440 * WORLD_SCALE),
     genome: cloneGenome(checkpoint.genome),
     lineageTag,
     generation: nextGen,
@@ -1171,5 +1352,69 @@ export function injectBrainCheckpointBot(
   enforcePopulationBounds(state, rng);
 
   return { bot: injected, archivedBotId };
+}
+
+/**
+ * Backward-compatible migration for TASK-001/002/003 saves created at 1200x1000 scale.
+ * Rescales bot, spore, nutrient, and structure coordinates cleanly into the 1.5x dome
+ * without losing generation, lineage, customSeeds, or discovered recipes.
+ */
+export function migrateStateToExpandedWorld(state: TerrariumState): TerrariumState {
+  state.globalBuffLevel = state.globalBuffLevel ?? 0;
+  state.filterBonus = state.filterBonus ?? 0;
+  state.waterRetentionBonus = state.waterRetentionBonus ?? 0;
+
+  const isLegacyScale =
+    state.worldScale === undefined || state.worldScale < WORLD_SCALE - 0.05;
+
+  if (isLegacyScale) {
+    for (const bot of state.bots) {
+      const m = migrateLegacyCoord(bot.x, bot.y);
+      const c = clampToDome(m.x, m.y, Math.round(44 * WORLD_SCALE));
+      bot.x = c.x;
+      bot.y = c.y;
+      bot.zone = getZoneAt(bot.x, bot.y);
+    }
+
+    for (const sp of state.spores) {
+      const m = migrateLegacyCoord(sp.x, sp.y);
+      const c = clampToDome(m.x, m.y, 56);
+      sp.x = c.x;
+      sp.y = c.y;
+    }
+
+    for (const n of state.nutrients) {
+      const m = migrateLegacyCoord(n.x, n.y);
+      const c = clampToDome(m.x, m.y, 48);
+      n.x = c.x;
+      n.y = c.y;
+    }
+
+    for (const st of state.structures) {
+      const m = migrateLegacyCoord(st.x, st.y);
+      const zone = st.zone ?? getStructureZoneAt(m.x, m.y);
+      st.zone = zone;
+      st.x = clampStructureXToZone(zone, m.x);
+      st.y = getStructureAnchorY(zone, st.x, state.waterLevel);
+    }
+
+    state.worldScale = WORLD_SCALE;
+  } else {
+    // Still ensure every entity stays cleanly inside the expanded dome & zone anchors
+    for (const bot of state.bots) {
+      const c = clampToDome(bot.x, bot.y, Math.round(44 * WORLD_SCALE));
+      bot.x = c.x;
+      bot.y = c.y;
+      bot.zone = getZoneAt(bot.x, bot.y);
+    }
+    for (const st of state.structures) {
+      const zone = st.zone ?? getStructureZoneAt(st.x, st.y);
+      st.zone = zone;
+      st.x = clampStructureXToZone(zone, st.x);
+      st.y = getStructureAnchorY(zone, st.x, state.waterLevel);
+    }
+  }
+
+  return state;
 }
 

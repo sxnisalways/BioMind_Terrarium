@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { deriveMorphology } from '../engine/morphology';
-import type { Bot, EcoZoneId, LineageRecord } from '../engine/types';
+import {
+  MAX_ARCHIVE,
+  MAX_BOTS,
+  type Bot,
+  type EcoZoneId,
+  type LineageRecord,
+} from '../engine/types';
 
 interface LineageDrawerProps {
   activeBots: Bot[];
@@ -43,7 +49,7 @@ export function LineageDrawer({
             สายพันธุ์
           </h2>
           <p className="text-[11px] text-[#f3ead8]/65">
-            {activeBots.length}/16 ตัว • {archive.length}/50 ประวัติ
+            {activeBots.length}/{MAX_BOTS} ตัว • {archive.length}/{MAX_ARCHIVE} ประวัติ
           </p>
         </div>
         <button

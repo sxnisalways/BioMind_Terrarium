@@ -1,7 +1,7 @@
-import { DOME_CX, DOME_CY, DOME_RADIUS, WORLD_HEIGHT, WORLD_WIDTH } from './ecoZones';
+import { DOME_CX, DOME_CY, DOME_RADIUS, WORLD_HEIGHT, WORLD_SCALE, WORLD_WIDTH } from './ecoZones';
 import type { CameraState } from './types';
 
-export const MIN_ZOOM = 0.45;
+export const MIN_ZOOM = 0.28;
 export const MAX_ZOOM = 2.6;
 
 export function createInitialCamera(viewportW: number, viewportH: number): CameraState {
@@ -14,23 +14,24 @@ export function computePresetCamera(viewportW: number, viewportH: number): Camer
   const isPortraitPhone = safeW < 768 || safeH > safeW * 1.12;
 
   if (isPortraitPhone) {
-    // Auto-frame the Central Moss Plateau at a comfortable readable scale
-    // while allowing vertical pan across Sky Canopy and Root Basin.
-    const zoom = clampZoom(safeW / 640);
+    // Panoramic fit showing the expanded dome plateau and cliff ledges comfortably
+    // while allowing smooth pointer pan & pinch-to-zoom across all 4 zones.
+    const zoom = clampZoom(safeW / (640 * WORLD_SCALE));
+    const centerY = Math.round(582 * WORLD_SCALE);
     return {
       x: DOME_CX,
-      y: 590,
+      y: centerY,
       zoom,
       targetX: DOME_CX,
-      targetY: 590,
+      targetY: centerY,
       targetZoom: zoom,
     };
   }
 
-  // Landscape iPad & Desktop: frame entire cross-section dome generously with clean HUD clearance
-  const domeSpan = DOME_RADIUS * 2 + 24;
-  const usableW = Math.max(200, safeW - 36);
-  const usableH = Math.max(200, safeH - 108);
+  // Landscape iPad & Desktop: frame entire expanded cross-section dome with clean HUD clearance
+  const domeSpan = DOME_RADIUS * 2 + 40;
+  const usableW = Math.max(200, safeW - 40);
+  const usableH = Math.max(200, safeH - 116);
   const zoom = clampZoom(Math.min(usableW / domeSpan, usableH / domeSpan));
   const centerY = DOME_CY - 4;
   return {
@@ -49,10 +50,10 @@ export function clampZoom(zoom: number): number {
 
 export function clampCamera(camera: CameraState): CameraState {
   const z = clampZoom(camera.targetZoom);
-  const minX = 120;
-  const maxX = WORLD_WIDTH - 120;
-  const minY = 120;
-  const maxY = WORLD_HEIGHT - 80;
+  const minX = Math.round(120 * WORLD_SCALE);
+  const maxX = WORLD_WIDTH - Math.round(120 * WORLD_SCALE);
+  const minY = Math.round(120 * WORLD_SCALE);
+  const maxY = WORLD_HEIGHT - Math.round(80 * WORLD_SCALE);
   return {
     x: Math.max(minX, Math.min(maxX, camera.x)),
     y: Math.max(minY, Math.min(maxY, camera.y)),

@@ -1,5 +1,6 @@
 import { isValidCustomSeedRecord } from '../data/seedSchema';
 import { isValidWeights } from './neural';
+import { migrateStateToExpandedWorld } from './simulation';
 import type {
   PersistedTerrariumPayload,
   TerrariumState,
@@ -177,6 +178,7 @@ export function loadTerrarium(
     parsed.state.customSeeds = Array.isArray(rawCustom)
       ? rawCustom.filter((c) => isValidCustomSeedRecord(c))
       : [];
+    migrateStateToExpandedWorld(parsed.state);
     return { payload: parsed, corrupted: false, warning: null };
   } catch {
     storage.removeItem?.(STORAGE_KEY);

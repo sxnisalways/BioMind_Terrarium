@@ -634,7 +634,7 @@ export function App() {
     setActivePanel(null);
     setHudPulse((p) => p + 1);
     const archivedNote = outcome.archivedBotId
-      ? ' (oldest/lowest-fitness archived to respect 16-bot cap)'
+      ? ` (oldest/lowest-fitness archived to respect ${stateRef.current.bots.length}-bot cap)`
       : '';
     setToast({
       message: `Injected Colab Upgraded bot ${outcome.bot.lineageId}${archivedNote}.`,
@@ -698,6 +698,9 @@ export function App() {
           seedCounts={state.seedCollectionCounts}
           customSeeds={state.customSeeds ?? []}
           structures={state.structures}
+          globalBuffLevel={state.globalBuffLevel ?? 0}
+          filterBonus={state.filterBonus ?? 0}
+          waterRetentionBonus={state.waterRetentionBonus ?? 0}
           bestBotSummary={
             bestBot
               ? {

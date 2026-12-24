@@ -1,8 +1,14 @@
 import { useState } from 'react';
 import { STARTER_SEEDS, SYNERGY_RECIPES, getRecipeByKind, getSeedById } from '../data/starterSeeds';
+import { getStructureZoneAt, getStructureZoneLabelTh } from '../engine/ecoZones';
 import type { BrainCheckpointV1 } from '../engine/neural';
 import type { SheetsSyncConfig } from '../engine/sheetsSync';
-import type { CustomKnowledgeSeed, SeedId, Structure } from '../engine/types';
+import {
+  MAX_STRUCTURES,
+  type CustomKnowledgeSeed,
+  type SeedId,
+  type Structure,
+} from '../engine/types';
 import { SyncPanel } from './SyncPanel';
 
 interface KnowledgeDrawerProps {
@@ -10,6 +16,9 @@ interface KnowledgeDrawerProps {
   seedCounts: Record<SeedId, number>;
   customSeeds: CustomKnowledgeSeed[];
   structures: Structure[];
+  globalBuffLevel?: number;
+  filterBonus?: number;
+  waterRetentionBonus?: number;
   bestBotSummary: { lineageId: string; generation: number; fitness: number } | null;
   syncConfig: SheetsSyncConfig;
   syncBusy: boolean;
@@ -29,6 +38,9 @@ export function KnowledgeDrawer({
   seedCounts,
   customSeeds,
   structures,
+  globalBuffLevel = 0,
+  filterBonus = 0,
+  waterRetentionBonus = 0,
   bestBotSummary,
   syncConfig,
   syncBusy,
@@ -58,7 +70,7 @@ export function KnowledgeDrawer({
             คลังเมล็ด
           </h2>
           <p className="text-[11px] text-[#f3ead8]/65">
-            {discoveredSeeds.length}/{totalPoolSize} เมล็ด • {structures.length}/8 สิ่งปลูกสร้าง
+            {discoveredSeeds.length}/{totalPoolSize} เมล็ด • {structures.length}/{MAX_STRUCTURES} สิ่งปลูกสร้าง
           </p>
         </div>
         <button
@@ -145,10 +157,23 @@ export function KnowledgeDrawer({
               </div>
             </div>
 
-            {/* Active Plateau Structures */}
+            {/* Active Global Ecosystem Buff Badge */}
+            {globalBuffLevel > 0 && (
+              <div
+                data-testid="ecosystem-buff-badge"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#f6c768]/35 bg-[#f6c768]/10 px-3 py-2 text-[11px] text-[#ffe6a6]"
+              >
+                <span className="font-semibold">บัฟนิเวศ Lv.{globalBuffLevel}</span>
+                <span className="font-mono text-[10px] text-[#f3ead8]/85">
+                  กรองฝุ่น +{Math.round(filterBonus * 100)}% • กักน้ำ +{Math.round(waterRetentionBonus * 100)}%
+                </span>
+              </div>
+            )}
+
+            {/* Active Multi-Zone Structures */}
             <div>
               <h3 className="mb-2 text-[11px] font-semibold text-[#9ef2f5]">
-                สิ่งปลูกสร้าง ({structures.length}/8)
+                สิ่งปลูกสร้าง ({structures.length}/{MAX_STRUCTURES})
               </h3>
               {structures.length === 0 ? (
                 <p className="rounded-2xl bg-black/20 p-3 text-xs text-[#f3ead8]/55">
@@ -159,6 +184,7 @@ export function KnowledgeDrawer({
                   {structures.map((st) => {
                     const recipe = getRecipeByKind(st.kind);
                     const pct = Math.round((st.integrity / Math.max(1, st.maxIntegrity)) * 100);
+                    const zoneLabel = getStructureZoneLabelTh(st.zone ?? getStructureZoneAt(st.x, st.y));
                     return (
                       <div
                         key={st.id}
@@ -168,9 +194,14 @@ export function KnowledgeDrawer({
                           <span className="text-xs font-semibold" style={{ color: recipe.color }}>
                             {recipe.shortName}
                           </span>
-                          <span className="rounded-full bg-[#f6c768]/20 px-2 py-0.5 text-[10px] font-semibold text-[#f6d178]">
-                            ขั้น {st.tier}
-                          </span>
+                          <div className="flex items-center gap-1">
+                            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-[#f3ead8]/75">
+                              {zoneLabel}
+                            </span>
+                            <span className="rounded-full bg-[#f6c768]/20 px-2 py-0.5 text-[10px] font-semibold text-[#f6d178]">
+                              {st.tier >= 4 ? 'ขั้น 4★' : `ขั้น ${st.tier}`}
+                            </span>
+                          </div>
                         </div>
                         <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-black/45">
                           <div

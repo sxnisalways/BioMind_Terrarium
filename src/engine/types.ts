@@ -1,5 +1,16 @@
 export type EcoZoneId = 'sky' | 'ledge' | 'plateau' | 'basin';
 
+export type StructureZoneId =
+  | 'left_ledge'
+  | 'plateau'
+  | 'right_ledge'
+  | 'basin_underground';
+
+export const MIN_BOTS = 3;
+export const MAX_BOTS = 24;
+export const MAX_STRUCTURES = 24;
+export const MAX_ARCHIVE = 50;
+
 export type StarterSeedId =
   | 'pm25'
   | 'moss'
@@ -194,7 +205,8 @@ export interface Structure {
   kind: StructureKind;
   x: number;
   y: number;
-  tier: 1 | 2 | 3;
+  tier: 1 | 2 | 3 | 4;
+  zone?: StructureZoneId;
   integrity: number;
   maxIntegrity: number;
   lastVisitedSec: number;
@@ -257,6 +269,10 @@ export interface TerrariumState {
   nutrientSpawnTimer: number;
   soundPulseTimer: number;
   customSeeds?: CustomKnowledgeSeed[];
+  globalBuffLevel?: number;
+  filterBonus?: number;
+  waterRetentionBonus?: number;
+  worldScale?: number;
 }
 
 export interface OfflineCatchupResult {

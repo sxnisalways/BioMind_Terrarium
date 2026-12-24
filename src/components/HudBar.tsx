@@ -1,4 +1,10 @@
-import type { SimSpeed, WeatherData, WeatherOverrideMode } from '../engine/types';
+import {
+  MAX_BOTS,
+  MAX_STRUCTURES,
+  type SimSpeed,
+  type WeatherData,
+  type WeatherOverrideMode,
+} from '../engine/types';
 
 interface HudBarProps {
   weather: WeatherData;
@@ -88,9 +94,9 @@ export function HudBar({
             <div className="hud-glass flex min-h-[44px] items-center gap-2 rounded-2xl px-3 text-[11px] font-medium text-[#f3ead8]/90">
               <span className="font-sketch text-[#f6d178]">รุ่น {maxGeneration}</span>
               <span className="text-[#f3ead8]/35">|</span>
-              <span>{activeBots}/16</span>
+              <span>{activeBots}/{MAX_BOTS}</span>
               <span className="text-[#f3ead8]/35">|</span>
-              <span>{structureCount}/8</span>
+              <span>{structureCount}/{MAX_STRUCTURES}</span>
             </div>
           </div>
 

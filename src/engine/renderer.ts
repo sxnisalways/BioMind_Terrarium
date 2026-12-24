@@ -1,17 +1,13 @@
 import { getSeedById } from '../data/starterSeeds';
 import {
-  BASIN_FLOOR_Y,
-  BASIN_POOL_LEFT_X,
-  BASIN_POOL_RIGHT_X,
   DOME_CX,
   DOME_CY,
   DOME_RADIUS,
-  LEFT_LEDGE_MAX_X,
-  RIGHT_LEDGE_MIN_X,
-  WATERFALL_LEFT_X,
-  WATERFALL_RIGHT_X,
-  getBasinWaterSurfaceY,
-  getPlateauSurfaceY,
+  LEGACY_DOME_CX,
+  LEGACY_DOME_CY,
+  LEGACY_DOME_RADIUS,
+  WORLD_SCALE,
+  getStructureZoneAt,
 } from './ecoZones';
 import { deriveMorphology, drawCreature, type GlowSpriteMap } from './morphology';
 import { selectVisibleThoughtBubbles } from './thoughts';
@@ -24,6 +20,58 @@ import type {
 } from './types';
 
 const INK = '#232026';
+
+interface ViewBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function getVisibleWorldBounds(
+  camera: CameraState,
+  viewportW: number,
+  viewportH: number,
+  pad = 120,
+): ViewBounds {
+  const z = Math.max(0.18, camera.zoom);
+  const halfW = viewportW * 0.5 / z;
+  const halfH = viewportH * 0.5 / z;
+  return {
+    minX: camera.x - halfW - pad,
+    maxX: camera.x + halfW + pad,
+    minY: camera.y - halfH - pad,
+    maxY: camera.y + halfH + pad,
+  };
+}
+
+function isInView(x: number, y: number, bounds: ViewBounds): boolean {
+  return x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY;
+}
+
+// Scenic backdrop uses the original 1200x1000 coordinate frame scaled cleanly by WORLD_SCALE (1.5x)
+const SCENE_CX = LEGACY_DOME_CX;
+const SCENE_CY = LEGACY_DOME_CY;
+const SCENE_RADIUS = LEGACY_DOME_RADIUS;
+const SCENE_LEFT_LEDGE_MAX_X = 438;
+const SCENE_RIGHT_LEDGE_MIN_X = 762;
+const SCENE_WATERFALL_LEFT_X = 428;
+const SCENE_WATERFALL_RIGHT_X = 772;
+const SCENE_BASIN_POOL_LEFT_X = 392;
+const SCENE_BASIN_POOL_RIGHT_X = 808;
+const SCENE_BASIN_FLOOR_Y = 928;
+
+function getScenePlateauSurfaceY(lx: number): number {
+  const t = (lx - SCENE_CX) / 380;
+  const bowl = Math.pow(Math.min(Math.abs(t), 1.15), 2) * 16;
+  const gentleWave = Math.sin(lx * 0.015) * 6 + Math.cos(lx * 0.008) * 4;
+  return 624 - bowl * 0.35 + gentleWave;
+}
+
+function getSceneBasinWaterSurfaceY(waterLevel: number): number {
+  const clamped = Math.max(0.15, Math.min(1, waterLevel));
+  return 878 - clamped * 82;
+}
 
 export function getClampedDpr(rawDpr?: number): number {
   const candidate =
@@ -139,8 +187,8 @@ export class TerrariumRenderer {
     }
     for (let i = 0; i < 70; i++) {
       this.dustMotes.push({
-        x: DOME_CX + (Math.random() - 0.5) * DOME_RADIUS * 1.9,
-        y: DOME_CY + (Math.random() - 0.5) * DOME_RADIUS * 1.4,
+        x: SCENE_CX + (Math.random() - 0.5) * SCENE_RADIUS * 1.9,
+        y: SCENE_CY + (Math.random() - 0.5) * SCENE_RADIUS * 1.4,
         r: 1.6 + Math.random() * 4.0,
         speedX: 6 + Math.random() * 14,
         phase: Math.random() * Math.PI * 2,
@@ -172,20 +220,21 @@ export class TerrariumRenderer {
     const rainNorm = Math.min(1, weather.precipitationMm / 12);
     const pm25Norm = Math.min(1, weather.pm25 / 120);
     const windFactor = Math.min(2.2, weather.windSpeedKmh / 14);
+    const viewBounds = getVisibleWorldBounds(camera, viewportW, viewportH, 130);
 
     // Advance rain & particulate animation
     for (const drop of this.rainDrops) {
       drop.y += drop.speed * (0.7 + rainNorm * 0.8) * dt;
       drop.x += (weather.windSpeedKmh * 3.8 + 42) * dt;
-      if (drop.y > DOME_CY + DOME_RADIUS - 30) {
-        drop.y = DOME_CY - DOME_RADIUS + Math.random() * 45;
-        drop.x = DOME_CX + (Math.random() - 0.5) * DOME_RADIUS * 1.9;
+      if (drop.y > SCENE_CY + SCENE_RADIUS - 30) {
+        drop.y = SCENE_CY - SCENE_RADIUS + Math.random() * 45;
+        drop.x = SCENE_CX + (Math.random() - 0.5) * SCENE_RADIUS * 1.9;
       }
     }
     for (const mote of this.dustMotes) {
       mote.x += mote.speedX * (0.4 + windFactor * 0.4) * dt;
-      if (mote.x > DOME_CX + DOME_RADIUS - 20) {
-        mote.x = DOME_CX - DOME_RADIUS + 20;
+      if (mote.x > SCENE_CX + SCENE_RADIUS - 20) {
+        mote.x = SCENE_CX - SCENE_RADIUS + 20;
       }
     }
 
@@ -201,13 +250,13 @@ export class TerrariumRenderer {
     // Subtle soft ground shadow below glass bio-dome on the parchment desk
     ctx.fillStyle = 'rgba(28, 22, 20, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(DOME_CX, DOME_CY + DOME_RADIUS - 14, DOME_RADIUS * 0.62, 34, 0, 0, Math.PI * 2);
+    ctx.ellipse(DOME_CX, DOME_CY + DOME_RADIUS - 20, DOME_RADIUS * 0.62, 50, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Soft outer paper aura around glass rim
     ctx.fillStyle = isNight ? 'rgba(218, 232, 245, 0.08)' : 'rgba(237, 224, 200, 0.22)';
     ctx.beginPath();
-    ctx.arc(DOME_CX, DOME_CY, DOME_RADIUS + 12, 0, Math.PI * 2);
+    ctx.arc(DOME_CX, DOME_CY, DOME_RADIUS + 18, 0, Math.PI * 2);
     ctx.fill();
 
     // Clip everything inside the circular cross-section glass bio-dome
@@ -215,6 +264,10 @@ export class TerrariumRenderer {
     ctx.beginPath();
     ctx.arc(DOME_CX, DOME_CY, DOME_RADIUS, 0, Math.PI * 2);
     ctx.clip();
+
+    // Scenic layers rendered cleanly in 1.5x scaled botanical coordinate frame
+    ctx.save();
+    ctx.scale(WORLD_SCALE, WORLD_SCALE);
 
     // 2. Zone 1: Sky / Canopy Gradient + Solar/Lunar Arc + Drifting Clouds
     this.drawSkyZone(ctx, weather, timeSec, nightBoost, rainNorm, pm25Norm);
@@ -231,63 +284,71 @@ export class TerrariumRenderer {
     // 6. Zone 3: Central Moss Plateau foreground & hand-drawn grass tufts
     this.drawMossPlateau(ctx, timeSec, windFactor, nightBoost);
 
-    // 7. Synergy Structures (Tier 1 -> Tier 2 -> Tier 3 Landmark)
+    ctx.restore(); // end scenic 1.5x scale
+
+    // 7. Synergy Structures (Tier 1 -> Tier 2 -> Tier 3 -> Tier 4 Master) with viewport culling
     for (const st of state.structures) {
+      if (!isInView(st.x, st.y, viewBounds)) continue;
       this.drawStructure(ctx, st, timeSec, nightBoost);
     }
 
-    // 8. Elemental Nutrient Droplets
+    // 8. Elemental Nutrient Droplets with viewport culling
     for (const n of state.nutrients) {
+      if (!isInView(n.x, n.y, viewBounds)) continue;
       const pulse = 0.8 + Math.sin(timeSec * 3.5 + n.ageSec) * 0.2;
-      ctx.drawImage(this.glows.map.moss, n.x - 14 * pulse, n.y - 14 * pulse, 28 * pulse, 28 * pulse);
+      ctx.drawImage(this.glows.map.moss, n.x - 16 * pulse, n.y - 16 * pulse, 32 * pulse, 32 * pulse);
       ctx.fillStyle = '#c8f5b8';
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.3;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(n.x, n.y, 4.6, 0, Math.PI * 2);
+      ctx.arc(n.x, n.y, 5.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
 
-    // 9. Floating Jellyfish-like Knowledge Seed Spores
+    // 9. Floating Jellyfish-like Knowledge Seed Spores with viewport culling
     for (const sp of state.spores) {
+      if (!isInView(sp.x, sp.y, viewBounds)) continue;
       this.drawSpore(ctx, sp, state.customSeeds, timeSec, nightBoost);
     }
 
-    // 10. Creatures (Y-sorted so lower foreground creatures overlap cleanly)
-    const sortedBots = [...state.bots].sort((a, b) => a.y - b.y);
+    // 10. Creatures (Y-sorted so lower foreground creatures overlap cleanly) with viewport culling
+    const sortedBots = [...state.bots]
+      .filter((b) => isInView(b.x, b.y, viewBounds))
+      .sort((a, b) => a.y - b.y);
     for (const bot of sortedBots) {
       const morph = deriveMorphology(bot);
       drawCreature(ctx, bot, morph, timeSec, this.glows.map, bot.id === selectedBotId, nightBoost);
     }
 
-    // 11. Weather Particle Overlays (Diagonal Rain & PM2.5 Particulate Smog Haze)
+    // 11. Weather Particle Overlays & 12. Curved Glass Canopy Ribs (1.5x scaled)
+    ctx.save();
+    ctx.scale(WORLD_SCALE, WORLD_SCALE);
     if (rainNorm > 0.04) {
       this.drawRainOverlay(ctx, rainNorm, windFactor);
     }
     if (pm25Norm > 0.14) {
       this.drawPm25HazeOverlay(ctx, pm25Norm, timeSec);
     }
-
-    // 12. Curved Glass Canopy Ribs & Specular Sheen
     this.drawGlassCanopyOverlay(ctx, nightBoost);
+    ctx.restore();
 
     ctx.restore(); // end dome clip
 
     // 13. Outer Hand-Drawn Ink Glass Rim (2-pass organic stroke)
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 6.5;
+    ctx.lineWidth = 8.5;
     ctx.beginPath();
     ctx.arc(DOME_CX, DOME_CY, DOME_RADIUS, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.strokeStyle = isNight ? 'rgba(196, 224, 245, 0.42)' : 'rgba(244, 240, 228, 0.65)';
-    ctx.lineWidth = 2.0;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.arc(DOME_CX, DOME_CY, DOME_RADIUS - 3.5, 0, Math.PI * 2);
+    ctx.arc(DOME_CX, DOME_CY, DOME_RADIUS - 4.5, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 14. Subtle Floating Thai Thought Bubbles (max 2 total, pure vector ink)
+    // 14. Subtle High-Contrast Floating Thai Thought Bubbles (max 2 total, pure vector ink)
     this.drawThoughtBubbles(ctx, viewportW, viewportH, camera, state, weather, selectedBotId, timeSec);
 
     ctx.restore(); // end camera transform
@@ -344,9 +405,9 @@ export class TerrariumRenderer {
     rainNorm: number,
     pm25Norm: number,
   ): void {
-    const left = DOME_CX - DOME_RADIUS;
-    const top = DOME_CY - DOME_RADIUS;
-    const grad = ctx.createLinearGradient(DOME_CX, top, DOME_CX, 635);
+    const left = SCENE_CX - SCENE_RADIUS;
+    const top = SCENE_CY - SCENE_RADIUS;
+    const grad = ctx.createLinearGradient(SCENE_CX, top, SCENE_CX, 635);
 
     if (nightBoost > 0.65) {
       grad.addColorStop(0, '#0d192b');
@@ -367,7 +428,7 @@ export class TerrariumRenderer {
       grad.addColorStop(1, '#d8dfc8');
     }
     ctx.fillStyle = grad;
-    ctx.fillRect(left, top, DOME_RADIUS * 2, DOME_RADIUS * 2);
+    ctx.fillRect(left, top, SCENE_RADIUS * 2, SCENE_RADIUS * 2);
 
     // Golden orbital arc for Sun & Crescent Moon
     ctx.save();
@@ -375,15 +436,15 @@ export class TerrariumRenderer {
     ctx.lineWidth = 2.4;
     ctx.setLineDash([8, 7]);
     ctx.beginPath();
-    ctx.moveTo(DOME_CX - 255, 222);
-    ctx.quadraticCurveTo(DOME_CX, 82, DOME_CX + 255, 222);
+    ctx.moveTo(SCENE_CX - 255, 222);
+    ctx.quadraticCurveTo(SCENE_CX, 82, SCENE_CX + 255, 222);
     ctx.stroke();
     ctx.setLineDash([]);
 
     // Arrowhead ends on orbital arc
     const drawOrb = (t: number, isSun: boolean) => {
       const omt = 1 - t;
-      const x = omt * omt * (DOME_CX - 255) + 2 * omt * t * DOME_CX + t * t * (DOME_CX + 255);
+      const x = omt * omt * (SCENE_CX - 255) + 2 * omt * t * SCENE_CX + t * t * (SCENE_CX + 255);
       const y = omt * omt * 222 + 2 * omt * t * 82 + t * t * 222;
       if (isSun) {
         const size = nightBoost > 0.65 ? 92 : 165;
@@ -435,7 +496,7 @@ export class TerrariumRenderer {
     const cloudAlpha = nightBoost > 0.65 ? 0.14 : rainNorm > 0.4 ? 0.42 : 0.28;
     ctx.fillStyle = rainNorm > 0.4 ? `rgba(116, 134, 148, ${cloudAlpha})` : `rgba(244, 240, 228, ${cloudAlpha})`;
     for (let i = 0; i < cloudCount; i++) {
-      const cx = DOME_CX - 340 + (((timeSec * (8 + i * 2) + i * 165) % 680));
+      const cx = SCENE_CX - 340 + (((timeSec * (8 + i * 2) + i * 165) % 680));
       const cy = 190 + (i % 3) * 44;
       ctx.beginPath();
       ctx.ellipse(cx, cy, 78, 22, 0, 0, Math.PI * 2);
@@ -456,11 +517,11 @@ export class TerrariumRenderer {
         ? 'rgba(110, 96, 76, 0.58)'
         : 'rgba(104, 138, 122, 0.52)';
     ctx.beginPath();
-    ctx.moveTo(DOME_CX - DOME_RADIUS, 635);
-    ctx.quadraticCurveTo(DOME_CX - 220, 470, DOME_CX - 40, 555);
-    ctx.quadraticCurveTo(DOME_CX + 135, 488, DOME_CX + DOME_RADIUS, 595);
-    ctx.lineTo(DOME_CX + DOME_RADIUS, 665);
-    ctx.lineTo(DOME_CX - DOME_RADIUS, 665);
+    ctx.moveTo(SCENE_CX - SCENE_RADIUS, 635);
+    ctx.quadraticCurveTo(SCENE_CX - 220, 470, SCENE_CX - 40, 555);
+    ctx.quadraticCurveTo(SCENE_CX + 135, 488, SCENE_CX + SCENE_RADIUS, 595);
+    ctx.lineTo(SCENE_CX + SCENE_RADIUS, 665);
+    ctx.lineTo(SCENE_CX - SCENE_RADIUS, 665);
     ctx.closePath();
     ctx.fill();
   }
@@ -525,19 +586,19 @@ export class TerrariumRenderer {
       ctx.fill();
     };
 
-    drawWaterfall(WATERFALL_LEFT_X, 412, getPlateauSurfaceY(WATERFALL_LEFT_X) + 6);
-    drawWaterfall(WATERFALL_RIGHT_X, 412, getPlateauSurfaceY(WATERFALL_RIGHT_X) + 6);
+    drawWaterfall(SCENE_WATERFALL_LEFT_X, 412, getScenePlateauSurfaceY(SCENE_WATERFALL_LEFT_X) + 6);
+    drawWaterfall(SCENE_WATERFALL_RIGHT_X, 412, getScenePlateauSurfaceY(SCENE_WATERFALL_RIGHT_X) + 6);
 
     const traceLeftCliff = () => {
       ctx.beginPath();
       ctx.moveTo(132, 394);
-      ctx.bezierCurveTo(212, 378, 342, 388, LEFT_LEDGE_MAX_X + 2, 412);
+      ctx.bezierCurveTo(212, 378, 342, 388, SCENE_LEFT_LEDGE_MAX_X + 2, 412);
       ctx.bezierCurveTo(
-        LEFT_LEDGE_MAX_X + 12,
+        SCENE_LEFT_LEDGE_MAX_X + 12,
         436,
-        LEFT_LEDGE_MAX_X - 18,
+        SCENE_LEFT_LEDGE_MAX_X - 18,
         466,
-        LEFT_LEDGE_MAX_X - 24,
+        SCENE_LEFT_LEDGE_MAX_X - 24,
         494,
       );
       ctx.bezierCurveTo(408, 526, 404, 558, 392, 594);
@@ -623,8 +684,8 @@ export class TerrariumRenderer {
     ctx.fillStyle = nightBoost > 0.65 ? '#486c48' : '#78a063';
     ctx.beginPath();
     ctx.moveTo(132, 394);
-    ctx.bezierCurveTo(212, 372, 354, 376, LEFT_LEDGE_MAX_X + 6, 412);
-    ctx.quadraticCurveTo(LEFT_LEDGE_MAX_X - 4, 426, LEFT_LEDGE_MAX_X - 18, 422);
+    ctx.bezierCurveTo(212, 372, 354, 376, SCENE_LEFT_LEDGE_MAX_X + 6, 412);
+    ctx.quadraticCurveTo(SCENE_LEFT_LEDGE_MAX_X - 4, 426, SCENE_LEFT_LEDGE_MAX_X - 18, 422);
     ctx.bezierCurveTo(340, 410, 236, 404, 132, 418);
     ctx.closePath();
     ctx.fill();
@@ -685,13 +746,13 @@ export class TerrariumRenderer {
     const traceRightCliff = () => {
       ctx.beginPath();
       ctx.moveTo(1068, 394);
-      ctx.bezierCurveTo(988, 378, 860, 386, RIGHT_LEDGE_MIN_X - 2, 412);
+      ctx.bezierCurveTo(988, 378, 860, 386, SCENE_RIGHT_LEDGE_MIN_X - 2, 412);
       ctx.bezierCurveTo(
-        RIGHT_LEDGE_MIN_X - 12,
+        SCENE_RIGHT_LEDGE_MIN_X - 12,
         440,
-        RIGHT_LEDGE_MIN_X + 20,
+        SCENE_RIGHT_LEDGE_MIN_X + 20,
         472,
-        RIGHT_LEDGE_MIN_X + 26,
+        SCENE_RIGHT_LEDGE_MIN_X + 26,
         500,
       );
       ctx.bezierCurveTo(796, 534, 804, 566, 816, 596);
@@ -757,7 +818,7 @@ export class TerrariumRenderer {
       ctx.stroke();
     }
     for (let h = 0; h < 7; h++) {
-      const hx = RIGHT_LEDGE_MIN_X + 34 + h * 30;
+      const hx = SCENE_RIGHT_LEDGE_MIN_X + 34 + h * 30;
       const hy = 432 + (h % 2) * 10;
       ctx.beginPath();
       ctx.moveTo(hx, hy);
@@ -775,8 +836,8 @@ export class TerrariumRenderer {
     ctx.fillStyle = nightBoost > 0.65 ? '#486c48' : '#78a063';
     ctx.beginPath();
     ctx.moveTo(1068, 394);
-    ctx.bezierCurveTo(988, 372, 846, 376, RIGHT_LEDGE_MIN_X - 6, 412);
-    ctx.quadraticCurveTo(RIGHT_LEDGE_MIN_X + 4, 428, RIGHT_LEDGE_MIN_X + 20, 424);
+    ctx.bezierCurveTo(988, 372, 846, 376, SCENE_RIGHT_LEDGE_MIN_X - 6, 412);
+    ctx.quadraticCurveTo(SCENE_RIGHT_LEDGE_MIN_X + 4, 428, SCENE_RIGHT_LEDGE_MIN_X + 20, 424);
     ctx.bezierCurveTo(862, 408, 966, 402, 1068, 418);
     ctx.closePath();
     ctx.fill();
@@ -870,20 +931,20 @@ export class TerrariumRenderer {
     windFactor: number,
     nightBoost: number,
   ): void {
-    const left = DOME_CX - DOME_RADIUS;
-    const right = DOME_CX + DOME_RADIUS;
+    const left = SCENE_CX - SCENE_RADIUS;
+    const right = SCENE_CX + SCENE_RADIUS;
 
     // Thick lush moss band following terrain curve
     ctx.fillStyle = nightBoost > 0.65 ? '#496e4b' : '#7ea564';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 3.0;
     ctx.beginPath();
-    ctx.moveTo(left, getPlateauSurfaceY(left));
+    ctx.moveTo(left, getScenePlateauSurfaceY(left));
     for (let x = left; x <= right; x += 18) {
-      ctx.lineTo(x, getPlateauSurfaceY(x));
+      ctx.lineTo(x, getScenePlateauSurfaceY(x));
     }
     for (let x = right; x >= left; x -= 24) {
-      ctx.lineTo(x, getPlateauSurfaceY(x) + 42 + Math.sin(x * 0.04) * 5);
+      ctx.lineTo(x, getScenePlateauSurfaceY(x) + 42 + Math.sin(x * 0.04) * 5);
     }
     ctx.closePath();
     ctx.fill();
@@ -894,7 +955,7 @@ export class TerrariumRenderer {
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     for (let x = left + 20; x <= right - 20; x += 18) {
-      const y = getPlateauSurfaceY(x) + 4;
+      const y = getScenePlateauSurfaceY(x) + 4;
       if (x === left + 20) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
@@ -905,7 +966,7 @@ export class TerrariumRenderer {
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.ellipse(376, getPlateauSurfaceY(376) + 12, 34, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(376, getScenePlateauSurfaceY(376) + 12, 34, 7, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
@@ -913,7 +974,7 @@ export class TerrariumRenderer {
     ctx.strokeStyle = nightBoost > 0.65 ? '#26382b' : '#3a4d32';
     ctx.lineWidth = 1.6;
     for (let x = 225; x <= 975; x += 38) {
-      const baseY = getPlateauSurfaceY(x) + 2;
+      const baseY = getScenePlateauSurfaceY(x) + 2;
       const sway = Math.sin(timeSec * (2.2 + windFactor) + x * 0.04) * (2.5 + windFactor * 3.5);
       ctx.beginPath();
       ctx.moveTo(x, baseY);
@@ -930,12 +991,12 @@ export class TerrariumRenderer {
     timeSec: number,
     nightBoost: number,
   ): void {
-    const left = DOME_CX - DOME_RADIUS;
-    const right = DOME_CX + DOME_RADIUS;
-    const waterY = getBasinWaterSurfaceY(waterLevel);
+    const left = SCENE_CX - SCENE_RADIUS;
+    const right = SCENE_CX + SCENE_RADIUS;
+    const waterY = getSceneBasinWaterSurfaceY(waterLevel);
 
     // Rich cutaway umber earth
-    const soilGrad = ctx.createLinearGradient(DOME_CX, 640, DOME_CX, BASIN_FLOOR_Y + 40);
+    const soilGrad = ctx.createLinearGradient(SCENE_CX, 640, SCENE_CX, SCENE_BASIN_FLOOR_Y + 40);
     soilGrad.addColorStop(0, '#624732');
     soilGrad.addColorStop(0.42, '#4a3425');
     soilGrad.addColorStop(0.76, '#36261c');
@@ -944,8 +1005,8 @@ export class TerrariumRenderer {
     ctx.beginPath();
     ctx.moveTo(left, 645);
     ctx.lineTo(right, 645);
-    ctx.lineTo(right, BASIN_FLOOR_Y + 60);
-    ctx.lineTo(left, BASIN_FLOOR_Y + 60);
+    ctx.lineTo(right, SCENE_BASIN_FLOOR_Y + 60);
+    ctx.lineTo(left, SCENE_BASIN_FLOOR_Y + 60);
     ctx.closePath();
     ctx.fill();
 
@@ -962,18 +1023,18 @@ export class TerrariumRenderer {
       ctx.beginPath();
       ctx.moveTo(left, band.y);
       ctx.bezierCurveTo(
-        DOME_CX - 220,
+        SCENE_CX - 220,
         band.y + (i % 2 === 0 ? 12 : -10),
-        DOME_CX + 220,
+        SCENE_CX + 220,
         band.y + (i % 2 === 0 ? -12 : 12),
         right,
         band.y + 4,
       );
       ctx.lineTo(right, band.y + band.h);
       ctx.bezierCurveTo(
-        DOME_CX + 210,
+        SCENE_CX + 210,
         band.y + band.h + (i % 2 === 0 ? -8 : 10),
-        DOME_CX - 210,
+        SCENE_CX - 210,
         band.y + band.h + (i % 2 === 0 ? 10 : -8),
         left,
         band.y + band.h,
@@ -1005,7 +1066,7 @@ export class TerrariumRenderer {
     const traceCavernArch = () => {
       ctx.beginPath();
       ctx.moveTo(235, 705);
-      ctx.quadraticCurveTo(DOME_CX, 672, 965, 705);
+      ctx.quadraticCurveTo(SCENE_CX, 672, 965, 705);
       ctx.quadraticCurveTo(955, 868, 780, 912);
       ctx.lineTo(420, 912);
       ctx.quadraticCurveTo(245, 868, 235, 705);
@@ -1022,7 +1083,7 @@ export class TerrariumRenderer {
     ctx.clip();
 
     // Dynamic subterranean glowing water pool
-    const poolGrad = ctx.createLinearGradient(DOME_CX, waterY, DOME_CX, 918);
+    const poolGrad = ctx.createLinearGradient(SCENE_CX, waterY, SCENE_CX, 918);
     poolGrad.addColorStop(0, 'rgba(138, 228, 230, 0.92)');
     poolGrad.addColorStop(0.45, 'rgba(72, 168, 178, 0.88)');
     poolGrad.addColorStop(1, 'rgba(28, 78, 96, 0.98)');
@@ -1040,16 +1101,16 @@ export class TerrariumRenderer {
     // Soft bioluminescent pool glow
     ctx.save();
     ctx.globalAlpha = 0.45 + nightBoost * 0.25;
-    ctx.drawImage(this.glows.map.cyan, DOME_CX - 220, waterY - 48, 440, 128);
+    ctx.drawImage(this.glows.map.cyan, SCENE_CX - 220, waterY - 48, 440, 128);
     ctx.restore();
 
     // Water surface ink ripple line + secondary specular highlight glints
     ctx.strokeStyle = 'rgba(226, 254, 255, 0.72)';
     ctx.lineWidth = 2.0;
     ctx.beginPath();
-    for (let x = BASIN_POOL_LEFT_X - 110; x <= BASIN_POOL_RIGHT_X + 110; x += 20) {
+    for (let x = SCENE_BASIN_POOL_LEFT_X - 110; x <= SCENE_BASIN_POOL_RIGHT_X + 110; x += 20) {
       const y = waterY + Math.sin(timeSec * 2.2 + x * 0.04) * 2.4;
-      if (x === BASIN_POOL_LEFT_X - 110) ctx.moveTo(x, y);
+      if (x === SCENE_BASIN_POOL_LEFT_X - 110) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
@@ -1195,13 +1256,16 @@ export class TerrariumRenderer {
     timeSec: number,
     nightBoost: number,
   ): void {
-    const scale = 0.92 + (st.tier - 1) * 0.26;
+    const scale = 0.96 + (st.tier - 1) * 0.24;
     const integrityRatio = Math.max(0, Math.min(1, st.integrity / Math.max(1, st.maxIntegrity)));
     const pulse = 0.82 + Math.sin(st.pulsePhase + timeSec * 1.4) * 0.18;
+    const zone = st.zone ?? getStructureZoneAt(st.x, st.y);
+    const isUnderground = zone === 'basin_underground';
+    const isMaster = st.tier >= 4;
 
     ctx.save();
     ctx.translate(st.x, st.y);
-    ctx.globalAlpha = Math.max(0.42, 0.52 + integrityRatio * 0.48);
+    ctx.globalAlpha = Math.max(0.45, 0.54 + integrityRatio * 0.46);
 
     // Aura glow sprite underneath structure
     const auraSprite =
@@ -1212,11 +1276,35 @@ export class TerrariumRenderer {
           : st.kind === 'acoustic_shrine'
             ? this.glows.map.amber
             : this.glows.map.rose;
-    const auraSize = 118 * scale * pulse;
+    const auraSize = (isMaster ? 158 : 122) * scale * pulse;
     ctx.save();
-    ctx.globalAlpha = (0.28 + nightBoost * 0.22) * integrityRatio;
+    ctx.globalAlpha = ((isMaster ? 0.42 : 0.28) + nightBoost * 0.22) * integrityRatio;
     ctx.drawImage(auraSprite, -auraSize * 0.5, -auraSize * 0.65, auraSize, auraSize);
     ctx.restore();
+
+    // Subtle organic stone/root anchor cushion for cliffside & underground structures
+    if (isUnderground) {
+      ctx.fillStyle = 'rgba(42, 32, 26, 0.78)';
+      ctx.strokeStyle = 'rgba(130, 224, 232, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 30 * scale, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Tier 4 Master harmonic outer halo ring
+    if (isMaster) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(246, 214, 128, ${0.42 + Math.sin(timeSec * 2.5 + st.pulsePhase) * 0.16})`;
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.arc(0, -32 * scale, 44 * scale, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
 
     ctx.scale(scale, scale);
     ctx.strokeStyle = INK;
@@ -1372,10 +1460,10 @@ export class TerrariumRenderer {
     ctx.save();
     ctx.beginPath();
     ctx.rect(
-      DOME_CX - DOME_RADIUS,
-      DOME_CY - DOME_RADIUS,
-      DOME_RADIUS * 2,
-      638 - (DOME_CY - DOME_RADIUS),
+      SCENE_CX - SCENE_RADIUS,
+      SCENE_CY - SCENE_RADIUS,
+      SCENE_RADIUS * 2,
+      638 - (SCENE_CY - SCENE_RADIUS),
     );
     ctx.clip();
 
@@ -1400,7 +1488,7 @@ export class TerrariumRenderer {
     timeSec: number,
   ): void {
     ctx.fillStyle = `rgba(176, 134, 78, ${Math.min(0.42, pm25Norm * 0.38)})`;
-    ctx.fillRect(DOME_CX - DOME_RADIUS, DOME_CY - DOME_RADIUS, DOME_RADIUS * 2, DOME_RADIUS * 2);
+    ctx.fillRect(SCENE_CX - SCENE_RADIUS, SCENE_CY - SCENE_RADIUS, SCENE_RADIUS * 2, SCENE_RADIUS * 2);
 
     const count = Math.floor(16 + pm25Norm * (this.dustMotes.length - 16));
     ctx.fillStyle = `rgba(212, 174, 114, ${Math.min(0.55, 0.18 + pm25Norm * 0.42)})`;
@@ -1424,15 +1512,15 @@ export class TerrariumRenderer {
     const ribs = [-250, -120, 120, 250];
     for (const rx of ribs) {
       ctx.beginPath();
-      ctx.moveTo(DOME_CX, DOME_CY - DOME_RADIUS);
-      ctx.quadraticCurveTo(DOME_CX + rx * 1.45, DOME_CY - 220, DOME_CX + rx * 1.68, DOME_CY - 12);
+      ctx.moveTo(SCENE_CX, SCENE_CY - SCENE_RADIUS);
+      ctx.quadraticCurveTo(SCENE_CX + rx * 1.45, SCENE_CY - 220, SCENE_CX + rx * 1.68, SCENE_CY - 12);
       ctx.stroke();
     }
 
     // Horizontal latitude rib
     ctx.beginPath();
-    ctx.moveTo(DOME_CX - DOME_RADIUS + 40, 232);
-    ctx.quadraticCurveTo(DOME_CX, 286, DOME_CX + DOME_RADIUS - 40, 232);
+    ctx.moveTo(SCENE_CX - SCENE_RADIUS + 40, 232);
+    ctx.quadraticCurveTo(SCENE_CX, 286, SCENE_CX + SCENE_RADIUS - 40, 232);
     ctx.stroke();
 
     // Soft glass curved highlight arc
@@ -1440,7 +1528,7 @@ export class TerrariumRenderer {
     ctx.lineWidth = 14;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(DOME_CX, DOME_CY, DOME_RADIUS - 26, Math.PI * 1.12, Math.PI * 1.46);
+    ctx.arc(SCENE_CX, SCENE_CY, SCENE_RADIUS - 26, Math.PI * 1.12, Math.PI * 1.46);
     ctx.stroke();
   }
 
@@ -1471,9 +1559,11 @@ export class TerrariumRenderer {
     const viewMaxY = camera.y + (screenHalfH - 86) * invZoom;
 
     ctx.save();
-    ctx.font = '600 13.5px "Noto Sans Thai", "Sarabun", "Thonburi", system-ui, sans-serif';
+    ctx.font = '600 15px "Noto Sans Thai", "Sarabun", "Thonburi", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+
+    const placedRects: Array<{ x: number; y: number; w: number; h: number }> = [];
 
     for (const bubble of bubbles) {
       const bot = state.bots.find((b) => b.id === bubble.botId);
@@ -1481,25 +1571,34 @@ export class TerrariumRenderer {
 
       const text = bubble.text;
       const metrics = ctx.measureText(text);
-      const padX = 12;
-      const pillW = Math.max(68, Math.min(250, metrics.width + padX * 2));
-      const pillH = 28;
+      const padX = 15;
+      const pillW = Math.max(82, Math.min(290, metrics.width + padX * 2));
+      const pillH = 34;
       const halfW = pillW * 0.5;
       const halfH = pillH * 0.5;
-      const radius = 14;
+      const radius = 17;
 
-      // Gentle float above creature head
+      // Stronger vertical offset above creature head & antennae for crystal readability
       const morphScale = deriveMorphology(bot).scale;
-      const bob = Math.sin(timeSec * 2.2 + bot.walkPhase * 0.25) * 2.5;
+      const bob = Math.sin(timeSec * 2.2 + bot.walkPhase * 0.25) * 2.8;
       let cx = bot.x;
-      let cy = bot.y - morphScale * 1.15 - 32 + bob;
+      let cy = bot.y - morphScale * 1.45 - 46 + bob;
+
+      // Avoid colliding with previously placed thought bubble
+      for (const prev of placedRects) {
+        const overlapX = Math.abs(cx - (prev.x + prev.w * 0.5)) < (pillW + prev.w) * 0.5 + 10;
+        const overlapY = Math.abs(cy - (prev.y + prev.h * 0.5)) < (pillH + prev.h) * 0.5 + 10;
+        if (overlapX && overlapY) {
+          cy = prev.y - halfH - 12;
+        }
+      }
 
       // Clamp within viewport edges (leaves room for top HUD & bottom dock)
       cx = Math.max(viewMinX + halfW, Math.min(viewMaxX - halfW, cx));
       cy = Math.max(viewMinY + halfH, Math.min(viewMaxY - halfH, cy));
 
       // Clamp within circular glass dome boundary
-      const maxDomeDist = DOME_RADIUS - Math.max(halfW * 0.68, halfH + 14);
+      const maxDomeDist = DOME_RADIUS - Math.max(halfW * 0.68, halfH + 18);
       const dx = cx - DOME_CX;
       const dy = cy - DOME_CY;
       const dist = Math.hypot(dx, dy);
@@ -1510,32 +1609,40 @@ export class TerrariumRenderer {
 
       const x = cx - halfW;
       const y = cy - halfH;
+      placedRects.push({ x, y, w: pillW, h: pillH });
 
       ctx.save();
-      ctx.globalAlpha = bubble.alpha;
+      ctx.globalAlpha = Math.max(0.88, bubble.alpha);
 
       // Hand-drawn tiny thought dots connecting pill to bot head
       const dotStartX = bot.x + Math.max(-halfW + 14, Math.min(halfW - 14, cx - bot.x)) * -0.25;
       const dot1X = (cx + dotStartX) * 0.5;
-      const dot1Y = cy + halfH + 6;
+      const dot1Y = cy + halfH + 7;
       const dot2X = bot.x + (cx - bot.x) * 0.28;
-      const dot2Y = Math.min(bot.y - morphScale * 0.85, dot1Y + 8);
+      const dot2Y = Math.min(bot.y - morphScale * 0.95, dot1Y + 9);
 
-      ctx.fillStyle = bubble.isSelected ? 'rgba(255, 249, 232, 0.96)' : 'rgba(248, 241, 224, 0.90)';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = bubble.isSelected ? 1.8 : 1.3;
+      const fillTone = bubble.isSelected
+        ? 'rgba(20, 30, 42, 0.94)'
+        : 'rgba(22, 32, 44, 0.89)';
+      const borderTone = bubble.isSelected
+        ? '#f6d178'
+        : 'rgba(242, 232, 208, 0.72)';
+
+      ctx.fillStyle = fillTone;
+      ctx.strokeStyle = borderTone;
+      ctx.lineWidth = bubble.isSelected ? 1.8 : 1.35;
 
       ctx.beginPath();
-      ctx.arc(dot2X, dot2Y, 2.7, 0, Math.PI * 2);
+      ctx.arc(dot2X, dot2Y, 3.0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.arc(dot1X, dot1Y, 4.1, 0, Math.PI * 2);
+      ctx.arc(dot1X, dot1Y, 4.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Parchment rounded pill
+      // High-contrast ink-framed bubble pill
       ctx.beginPath();
       ctx.moveTo(x + radius, y);
       ctx.lineTo(x + pillW - radius, y);
@@ -1548,27 +1655,26 @@ export class TerrariumRenderer {
       ctx.quadraticCurveTo(x, y, x + radius, y);
       ctx.closePath();
 
-      // Subtle warm highlight offset for selected bubble
-      ctx.fillStyle = bubble.isSelected ? 'rgba(255, 249, 232, 0.96)' : 'rgba(248, 241, 224, 0.90)';
+      ctx.fillStyle = fillTone;
       ctx.fill();
 
-      ctx.strokeStyle = bubble.isSelected ? '#232026' : 'rgba(35, 32, 38, 0.82)';
-      ctx.lineWidth = bubble.isSelected ? 2.1 : 1.55;
+      ctx.strokeStyle = borderTone;
+      ctx.lineWidth = bubble.isSelected ? 2.1 : 1.45;
       ctx.stroke();
 
-      // Warm accent inner underline on selected bubble
+      // Subtle warm highlight underline on selected bubble
       if (bubble.isSelected) {
-        ctx.strokeStyle = 'rgba(232, 178, 72, 0.65)';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(246, 209, 120, 0.45)';
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.moveTo(x + radius, y + pillH - 2.6);
-        ctx.lineTo(x + pillW - radius, y + pillH - 2.6);
+        ctx.moveTo(x + radius, y + pillH - 2.8);
+        ctx.lineTo(x + pillW - radius, y + pillH - 2.8);
         ctx.stroke();
       }
 
-      // Crisp dark ink Thai text
-      ctx.fillStyle = '#232026';
-      ctx.fillText(text, cx, cy + 0.5, pillW - 14);
+      // Crisp warm-cream Thai text for maximum contrast over glowing wings/antennae
+      ctx.fillStyle = '#fff8e7';
+      ctx.fillText(text, cx, cy + 0.5, pillW - 18);
 
       ctx.restore();
     }
