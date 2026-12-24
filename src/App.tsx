@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AwayDigestCard } from './components/AwayDigestCard';
 import { BotInspector } from './components/BotInspector';
 import { HudBar } from './components/HudBar';
 import { KnowledgeDrawer } from './components/KnowledgeDrawer';
 import { LineageDrawer } from './components/LineageDrawer';
 import { ResetModal } from './components/ResetModal';
+import { TimelineDrawer } from './components/TimelineDrawer';
 import { Toast } from './components/Toast';
 import { WeatherOverridePill } from './components/WeatherOverridePill';
 import { AmbientSoundEngine } from './engine/audio';
@@ -16,6 +18,12 @@ import {
   stepCameraSmoothing,
   worldToScreen,
 } from './engine/camera';
+import {
+  AWAY_DIGEST_MIN_MS,
+  appendEventLog,
+  buildAwayDigest,
+  ensureBaselineSnapshot,
+} from './engine/eventLog';
 import { deriveMorphology } from './engine/morphology';
 import {
   exportBrainCheckpoint,
@@ -23,6 +31,7 @@ import {
   type BrainCheckpointV1,
 } from './engine/neural';
 import { TerrariumRenderer, getClampedDpr } from './engine/renderer';
+import { exportFieldNotePng } from './engine/shareCard';
 import {
   clearSyncConfig,
   downloadJsonFile,
@@ -42,6 +51,7 @@ import {
 } from './engine/simulation';
 import { clearTerrarium, loadTerrarium, saveTerrarium } from './engine/storage';
 import type {
+  AwayDigestSummary,
   Bot,
   CameraState,
   CustomKnowledgeSeed,
@@ -73,6 +83,7 @@ export function App() {
     state: TerrariumState;
     weatherOverride: WeatherOverrideMode;
     toast: { message: string; tone: 'info' | 'warning' } | null;
+    awayDigest: AwayDigestSummary | null;
   } | null>(null);
 
   if (!initialBootRef.current) {
@@ -80,6 +91,7 @@ export function App() {
     let state: TerrariumState;
     let weatherOverride: WeatherOverrideMode = 'auto';
     let toast: { message: string; tone: 'info' | 'warning' } | null = null;
+    let awayDigest: AwayDigestSummary | null = null;
 
     if (loaded.payload) {
       state = loaded.payload.state;
@@ -91,11 +103,14 @@ export function App() {
           weatherOverride,
         );
         const result = applyOfflineCatchup(state, elapsedMs, catchupWeather);
-        const mins = Math.max(1, Math.round(result.simulatedSec / 60));
-        toast = {
-          message: `ยินดีต้อนรับกลับ — อัปเดตเวลาที่หายไป ${mins >= 60 ? `${(mins / 60).toFixed(1)} ชม.` : `${mins} นาที`}`,
-          tone: 'info',
-        };
+        awayDigest = result.awayDigest ?? null;
+        if (!awayDigest) {
+          const mins = Math.max(1, Math.round(result.simulatedSec / 60));
+          toast = {
+            message: `ยินดีต้อนรับกลับ — อัปเดตเวลาที่หายไป ${mins >= 60 ? `${(mins / 60).toFixed(1)} ชม.` : `${mins} นาที`}`,
+            tone: 'info',
+          };
+        }
       }
     } else {
       state = createInitialState();
@@ -104,7 +119,7 @@ export function App() {
         toast = { message: loaded.warning, tone: 'warning' };
       }
     }
-    initialBootRef.current = { state, weatherOverride, toast };
+    initialBootRef.current = { state, weatherOverride, toast, awayDigest };
   }
 
   const stateRef = useRef<TerrariumState>(initialBootRef.current.state);
@@ -132,17 +147,22 @@ export function App() {
   const [effectiveWeather, setEffectiveWeather] = useState<WeatherData>(
     effectiveWeatherRef.current,
   );
-  const [activePanel, setActivePanel] = useState<'weather' | 'knowledge' | 'lineage' | null>(null);
+  const [activePanel, setActivePanel] = useState<'weather' | 'knowledge' | 'lineage' | 'timeline' | null>(null);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [showResetModal, setShowResetModal] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [locating, setLocating] = useState(false);
   const [syncConfig, setSyncConfig] = useState<SheetsSyncConfig>(() => loadSyncConfig());
   const [syncBusy, setSyncBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [awayDigest, setAwayDigest] = useState<AwayDigestSummary | null>(
+    initialBootRef.current.awayDigest,
+  );
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'warning' } | null>(
     initialBootRef.current.toast,
   );
   const [, setHudPulse] = useState(0);
+  const milestoneBurstTriggeredRef = useRef(false);
 
   useEffect(() => {
     speedRef.current = speed;
@@ -280,6 +300,68 @@ export function App() {
         zoom: cameraRef.current.zoom,
       }),
       forceSave: () => saveTerrarium(stateRef.current, weatherOverrideRef.current),
+      getEventLogSummary: () => {
+        const log = stateRef.current.eventLog ?? [];
+        return {
+          count: log.length,
+          hasBaseline: Boolean(stateRef.current.baselineSnapshot),
+          lastEventTh: log.length > 0 ? log[log.length - 1].textTh : null,
+          milestoneCount: log.filter((e) => Boolean(e.isMilestone)).length,
+        };
+      },
+      simulateAwayReturn: (elapsedMs = 2 * 60 * 60 * 1000) => {
+        const safeElapsed = Math.max(AWAY_DIGEST_MIN_MS, elapsedMs);
+        const result = applyOfflineCatchup(stateRef.current, safeElapsed, effectiveWeatherRef.current);
+        let digest = result.awayDigest ?? null;
+        if (!digest) {
+          const sample = appendEventLog(stateRef.current, {
+            category: 'evolution',
+            isOffline: true,
+            isMilestone: true,
+            textTh: `ทดสอบสรุปช่วงไม่อยู่: บอทยังเติบโตต่อเนื่อง (รุ่น ${stateRef.current.maxGeneration})`,
+          });
+          digest = buildAwayDigest({
+            elapsedMs: safeElapsed,
+            generationDelta: 1,
+            structuresBuiltDelta: 0,
+            structuresUpgradedDelta: 0,
+            newSeedsCount: 0,
+            birthsDelta: result.birthsDelta,
+            archiveDelta: result.archiveDelta,
+            events: [sample],
+          });
+        }
+        if (digest) {
+          milestoneBurstTriggeredRef.current = false;
+          setAwayDigest(digest);
+          if (digest.hasMilestone) {
+            rendererRef.current?.triggerMilestoneBurst(32);
+            audioRef.current?.playWelcomeChime();
+          }
+        }
+        setHudPulse((p) => p + 1);
+        return {
+          triggered: Boolean(digest),
+          hasMilestone: Boolean(digest?.hasMilestone),
+          durationTh: digest?.durationTh ?? null,
+          highlightsCount: digest?.highlights.length ?? 0,
+        };
+      },
+      generateShareCard: async () => {
+        const res = await exportFieldNotePng({
+          state: stateRef.current,
+          weather: effectiveWeatherRef.current,
+          sourceCanvas: canvasRef.current,
+          download: false,
+        });
+        return {
+          width: res.width,
+          height: res.height,
+          hasBlob: Boolean(res.blob && res.blob.size > 0),
+          dataUrlLength: res.dataUrl.length,
+          filename: res.filename,
+        };
+      },
     };
 
     // Unified Pointer & Two-Finger Pinch Gesture Controller
@@ -503,10 +585,33 @@ export function App() {
     setHudPulse((p) => p + 1);
   };
 
-  const handleTogglePanel = (panel: 'weather' | 'knowledge' | 'lineage') => {
+  const handleTogglePanel = (panel: 'weather' | 'knowledge' | 'lineage' | 'timeline') => {
     setActivePanel((cur) => (cur === panel ? null : panel));
     if (panel !== 'lineage') {
       setSelectedBotId(null);
+    }
+  };
+
+  const handleExportShareCard = async () => {
+    setExportBusy(true);
+    try {
+      const res = await exportFieldNotePng({
+        state: stateRef.current,
+        weather: effectiveWeatherRef.current,
+        sourceCanvas: canvasRef.current,
+        download: true,
+      });
+      setToast({
+        message: `บันทึกการ์ด 9:16 เรียบร้อย (${res.width}x${res.height} PNG)`,
+        tone: 'info',
+      });
+    } catch {
+      setToast({
+        message: 'ไม่สามารถสร้างการ์ด PNG ได้ในขณะนี้',
+        tone: 'warning',
+      });
+    } finally {
+      setExportBusy(false);
     }
   };
 
@@ -733,6 +838,25 @@ export function App() {
             setActivePanel(null);
           }}
           onClose={() => setActivePanel(null)}
+        />
+      )}
+
+      {activePanel === 'timeline' && (
+        <TimelineDrawer
+          state={state}
+          events={state.eventLog ?? []}
+          baseline={ensureBaselineSnapshot(state)}
+          exportBusy={exportBusy}
+          onExportShareCard={() => void handleExportShareCard()}
+          onClose={() => setActivePanel(null)}
+        />
+      )}
+
+      {awayDigest && (
+        <AwayDigestCard
+          digest={awayDigest}
+          onDismiss={() => setAwayDigest(null)}
+          onOpenTimeline={() => setActivePanel('timeline')}
         />
       )}
 

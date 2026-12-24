@@ -33,6 +33,25 @@ export interface BioMindDebugBridge {
   };
   getCameraState: () => { x: number; y: number; zoom: number };
   forceSave: () => boolean;
+  getEventLogSummary: () => {
+    count: number;
+    hasBaseline: boolean;
+    lastEventTh: string | null;
+    milestoneCount: number;
+  };
+  simulateAwayReturn: (elapsedMs?: number) => {
+    triggered: boolean;
+    hasMilestone: boolean;
+    durationTh: string | null;
+    highlightsCount: number;
+  };
+  generateShareCard: () => Promise<{
+    width: number;
+    height: number;
+    hasBlob: boolean;
+    dataUrlLength: number;
+    filename: string;
+  }>;
 }
 
 declare global {

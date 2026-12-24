@@ -168,10 +168,22 @@ interface DustMote {
   phase: number;
 }
 
+interface MilestoneSpore {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  glow: 'amber' | 'cyan' | 'moss' | 'spore';
+}
+
 export class TerrariumRenderer {
   private glows: GlowSpriteCache;
   private rainDrops: RainDrop[] = [];
   private dustMotes: DustMote[] = [];
+  private milestoneSpores: MilestoneSpore[] = [];
   private stars: Array<{ x: number; y: number; r: number; phase: number }> = [];
 
   constructor() {
@@ -200,6 +212,30 @@ export class TerrariumRenderer {
         y: Math.random() * 0.62,
         r: 0.7 + Math.random() * 1.6,
         phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  /**
+   * Emits a gentle bioluminescent spore burst inside the glass dome for rare milestone welcomes.
+   * Strictly uses pre-rendered offscreen glow sprites (blur-free).
+   */
+  triggerMilestoneBurst(count = 28): void {
+    const palette: Array<'amber' | 'cyan' | 'moss' | 'spore'> = ['amber', 'cyan', 'moss', 'spore'];
+    const clampedCount = Math.max(8, Math.min(48, count));
+    for (let i = 0; i < clampedCount; i++) {
+      const angle = (Math.PI * 2 * i) / clampedCount + (Math.random() - 0.5) * 0.35;
+      const speed = 42 + Math.random() * 120;
+      const maxLife = 2.4 + Math.random() * 1.6;
+      this.milestoneSpores.push({
+        x: DOME_CX + (Math.random() - 0.5) * 90,
+        y: DOME_CY - 30 + (Math.random() - 0.5) * 60,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 38,
+        life: 0,
+        maxLife,
+        size: 28 + Math.random() * 36,
+        glow: palette[i % palette.length],
       });
     }
   }
@@ -235,6 +271,17 @@ export class TerrariumRenderer {
       mote.x += mote.speedX * (0.4 + windFactor * 0.4) * dt;
       if (mote.x > SCENE_CX + SCENE_RADIUS - 20) {
         mote.x = SCENE_CX - SCENE_RADIUS + 20;
+      }
+    }
+    for (let i = this.milestoneSpores.length - 1; i >= 0; i--) {
+      const p = this.milestoneSpores[i];
+      p.life += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.985;
+      p.vy = p.vy * 0.985 - 6 * dt;
+      if (p.life >= p.maxLife) {
+        this.milestoneSpores.splice(i, 1);
       }
     }
 
@@ -319,6 +366,24 @@ export class TerrariumRenderer {
     for (const bot of sortedBots) {
       const morph = deriveMorphology(bot);
       drawCreature(ctx, bot, morph, timeSec, this.glows.map, bot.id === selectedBotId, nightBoost);
+    }
+
+    // 10b. Rare milestone welcome bioluminescent spore burst (pre-rendered glow sprites only)
+    if (this.milestoneSpores.length > 0) {
+      ctx.save();
+      for (const p of this.milestoneSpores) {
+        const progress = p.life / Math.max(0.001, p.maxLife);
+        const alpha = Math.max(0, Math.sin((1 - progress) * Math.PI * 0.5));
+        const half = p.size * 0.5 * (0.7 + progress * 0.5);
+        ctx.globalAlpha = alpha * 0.9;
+        ctx.drawImage(this.glows.map[p.glow], p.x - half, p.y - half, half * 2, half * 2);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#fff9e6';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 2.2 + (1 - progress) * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     // 11. Weather Particle Overlays & 12. Curved Glass Canopy Ribs (1.5x scaled)

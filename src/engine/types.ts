@@ -247,6 +247,42 @@ export interface WeatherData {
   mode: WeatherOverrideMode;
 }
 
+export type EventCategory = 'evolution' | 'structure' | 'weather' | 'knowledge';
+
+export interface TerrariumEventEntry {
+  id: string;
+  timestampIso: string;
+  hhmm: string;
+  category: EventCategory;
+  textTh: string;
+  isOffline?: boolean;
+  isMilestone?: boolean;
+}
+
+export interface BaselineSnapshot {
+  createdAtIso: string;
+  generation: number;
+  activeBots: number;
+  structuresCount: number;
+  discoveredSeedsCount: number;
+  bestFitness: number;
+  waterLevel: number;
+  globalBuffLevel: number;
+}
+
+export interface AwayDigestSummary {
+  elapsedMs: number;
+  durationTh: string;
+  generationDelta: number;
+  structuresBuiltDelta: number;
+  structuresUpgradedDelta: number;
+  newSeedsCount: number;
+  birthsDelta: number;
+  archiveDelta: number;
+  hasMilestone: boolean;
+  highlights: TerrariumEventEntry[];
+}
+
 export interface TerrariumState {
   simTimeSec: number;
   tickCount: number;
@@ -273,6 +309,9 @@ export interface TerrariumState {
   filterBonus?: number;
   waterRetentionBonus?: number;
   worldScale?: number;
+  eventLog?: TerrariumEventEntry[];
+  baselineSnapshot?: BaselineSnapshot;
+  lastWeatherTag?: string;
 }
 
 export interface OfflineCatchupResult {
@@ -282,6 +321,7 @@ export interface OfflineCatchupResult {
   durationMs: number;
   birthsDelta: number;
   archiveDelta: number;
+  awayDigest?: AwayDigestSummary | null;
 }
 
 export interface PersistedTerrariumPayload {

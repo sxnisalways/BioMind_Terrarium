@@ -37,6 +37,14 @@ import {
   type RngFn,
 } from './neural';
 import {
+  AWAY_DIGEST_MIN_MS,
+  STRUCTURE_LABELS_TH,
+  appendEventLog,
+  buildAwayDigest,
+  classifyWeatherEventTag,
+  ensureBaselineSnapshot,
+} from './eventLog';
+import {
   THOUGHT_COOLDOWN_MAX_SEC,
   THOUGHT_COOLDOWN_MIN_SEC,
   deriveBotThought,
@@ -277,6 +285,13 @@ export function createInitialState(rng: RngFn = Math.random): TerrariumState {
     state.nutrients.push(spawnNutrient(state, undefined, undefined, 24, rng));
   }
 
+  state.eventLog = [];
+  ensureBaselineSnapshot(state);
+  appendEventLog(state, {
+    category: 'evolution',
+    textTh: `เริ่มต้นโดมใหม่พร้อมบอทรุ่น 0 จำนวน ${state.bots.length} ตัว`,
+  });
+
   return state;
 }
 
@@ -308,6 +323,16 @@ export function recordLineageRetirement(
   if (state.lineageArchive.length > MAX_LINEAGE_ARCHIVE) {
     state.lineageArchive.length = MAX_LINEAGE_ARCHIVE;
   }
+  const reasonTh =
+    reason === 'age'
+      ? 'หมดอายุขัย'
+      : reason === 'energy'
+        ? 'พลังงานหมด'
+        : 'หมุนเวียนรุ่น';
+  appendEventLog(state, {
+    category: 'evolution',
+    textTh: `${bot.lineageId} เกษียณเข้าคลังสายพันธุ์ (${reasonTh})`,
+  });
 }
 
 export function enforcePopulationBounds(state: TerrariumState, rng: RngFn = Math.random): {
@@ -325,6 +350,11 @@ export function enforcePopulationBounds(state: TerrariumState, rng: RngFn = Math
     }
     if (bot.generation > state.maxGeneration) {
       state.maxGeneration = bot.generation;
+      appendEventLog(state, {
+        category: 'evolution',
+        isMilestone: true,
+        textTh: `ปลดล็อกวิวัฒนาการสูงสุดใหม่: รุ่น ${bot.generation}`,
+      });
     }
   }
 
@@ -368,6 +398,16 @@ export function enforcePopulationBounds(state: TerrariumState, rng: RngFn = Math
     birthsDelta += 1;
     if (child.generation > state.maxGeneration) {
       state.maxGeneration = child.generation;
+      appendEventLog(state, {
+        category: 'evolution',
+        isMilestone: true,
+        textTh: `ปลดล็อกวิวัฒนาการสูงสุดใหม่: รุ่น ${child.generation}`,
+      });
+    } else {
+      appendEventLog(state, {
+        category: 'evolution',
+        textTh: `ถือกำเนิดสายพันธุ์ฟื้นฟู ${child.lineageId}`,
+      });
     }
   }
 
@@ -393,6 +433,11 @@ export function grantGlobalEcosystemBuff(state: TerrariumState): number {
   state.globalBuffLevel = nextLevel;
   state.filterBonus = Math.min(0.6, (state.filterBonus ?? 0) + 0.03);
   state.waterRetentionBonus = Math.min(0.6, (state.waterRetentionBonus ?? 0) + 0.03);
+  appendEventLog(state, {
+    category: 'structure',
+    isMilestone: true,
+    textTh: `ปลดล็อกบัฟระบบนิเวศระดับ ${nextLevel}`,
+  });
   return nextLevel;
 }
 
@@ -495,6 +540,14 @@ export function mergeAdjacentStructures(state: TerrariumState): number {
           state.structures.splice(j, 1);
           merges += 1;
           state.totalMerges += 1;
+          appendEventLog(state, {
+            category: 'structure',
+            isMilestone: nextTier === MAX_STRUCTURE_TIER,
+            textTh:
+              nextTier === MAX_STRUCTURE_TIER
+                ? `ผสาน ${STRUCTURE_LABELS_TH[a.kind]} สู่ระดับ Master (T4)`
+                : `ผสาน ${STRUCTURE_LABELS_TH[a.kind]} เป็นระดับ T${nextTier}`,
+          });
           mergedInPass = true;
           break;
         }
@@ -585,6 +638,14 @@ export function tryPlaceOrUpgradeStructure(
       nearSame.maxIntegrity = 100 + (nearSame.tier - 1) * 45;
       nearSame.integrity = nearSame.maxIntegrity;
       state.totalMerges += 1;
+      appendEventLog(state, {
+        category: 'structure',
+        isMilestone: nearSame.tier === MAX_STRUCTURE_TIER,
+        textTh:
+          nearSame.tier === MAX_STRUCTURE_TIER
+            ? `อัปเกรด ${STRUCTURE_LABELS_TH[nearSame.kind]} สู่ระดับ Master (T4)`
+            : `อัปเกรด ${STRUCTURE_LABELS_TH[nearSame.kind]} เป็นระดับ T${nearSame.tier}`,
+      });
     } else {
       nearSame.integrity = Math.min(nearSame.maxIntegrity, nearSame.integrity + 35);
       grantGlobalEcosystemBuff(state);
@@ -625,6 +686,14 @@ export function tryPlaceOrUpgradeStructure(
       upgradableSame.integrity = upgradableSame.maxIntegrity;
       upgradableSame.lastVisitedSec = state.simTimeSec;
       state.totalMerges += 1;
+      appendEventLog(state, {
+        category: 'structure',
+        isMilestone: upgradableSame.tier === MAX_STRUCTURE_TIER,
+        textTh:
+          upgradableSame.tier === MAX_STRUCTURE_TIER
+            ? `อัปเกรด ${STRUCTURE_LABELS_TH[upgradableSame.kind]} สู่ระดับ Master (T4)`
+            : `อัปเกรด ${STRUCTURE_LABELS_TH[upgradableSame.kind]} เป็นระดับ T${upgradableSame.tier}`,
+      });
       return upgradableSame;
     }
 
@@ -637,6 +706,14 @@ export function tryPlaceOrUpgradeStructure(
       upgradableAny.integrity = upgradableAny.maxIntegrity;
       upgradableAny.lastVisitedSec = state.simTimeSec;
       state.totalMerges += 1;
+      appendEventLog(state, {
+        category: 'structure',
+        isMilestone: upgradableAny.tier === MAX_STRUCTURE_TIER,
+        textTh:
+          upgradableAny.tier === MAX_STRUCTURE_TIER
+            ? `อัปเกรด ${STRUCTURE_LABELS_TH[upgradableAny.kind]} สู่ระดับ Master (T4)`
+            : `อัปเกรด ${STRUCTURE_LABELS_TH[upgradableAny.kind]} เป็นระดับ T${upgradableAny.tier}`,
+      });
       return upgradableAny;
     }
 
@@ -654,6 +731,10 @@ export function tryPlaceOrUpgradeStructure(
   const placedX = findAvailableXInZone(state, targetZone, targetX);
   const created = createStructure(state, kind, placedX, builderLineageId, 1, targetZone);
   state.structures.push(created);
+  appendEventLog(state, {
+    category: 'structure',
+    textTh: `สร้าง ${STRUCTURE_LABELS_TH[kind]} โดย ${builderLineageId}`,
+  });
   mergeAdjacentStructures(state);
   return created;
 }
@@ -742,6 +823,16 @@ export function stepSimulation(
   const dt = Math.max(0.001, Math.min(0.25, rawDt));
   state.simTimeSec += dt;
   state.tickCount += 1;
+
+  // Record significant weather shift in Thai timeline log
+  const weatherShift = classifyWeatherEventTag(weather);
+  if (weatherShift && weatherShift.tag !== state.lastWeatherTag) {
+    state.lastWeatherTag = weatherShift.tag;
+    appendEventLog(state, {
+      category: 'weather',
+      textTh: weatherShift.textTh,
+    });
+  }
 
   // Dynamic Underground Root Basin water level
   const hasRainDome = state.structures.some((s) => s.kind === 'rain_dome');
@@ -1033,6 +1124,12 @@ export function stepSimulation(
         }
         if (!state.discoveredSeeds.includes(sp.seedId)) {
           state.discoveredSeeds.push(sp.seedId);
+          const customLabel = state.customSeeds?.find((c) => c.id === sp.seedId)?.label;
+          const starterLabel = STARTER_SEEDS.find((s) => s.id === sp.seedId)?.name;
+          appendEventLog(state, {
+            category: 'knowledge',
+            textTh: `ค้นพบเมล็ดความรู้ใหม่: ${customLabel ?? starterLabel ?? sp.seedId}`,
+          });
         }
         state.seedCollectionCounts[sp.seedId] =
           (state.seedCollectionCounts[sp.seedId] ?? 0) + 1;
@@ -1149,6 +1246,16 @@ export function stepSimulation(
       state.totalBirths += 1;
       if (child.generation > state.maxGeneration) {
         state.maxGeneration = child.generation;
+        appendEventLog(state, {
+          category: 'evolution',
+          isMilestone: true,
+          textTh: `ปลดล็อกวิวัฒนาการสูงสุดใหม่: รุ่น ${child.generation} (${child.lineageId})`,
+        });
+      } else {
+        appendEventLog(state, {
+          category: 'evolution',
+          textTh: `บอทเกิดใหม่ ${child.lineageId}`,
+        });
       }
     }
 
@@ -1202,6 +1309,11 @@ export function applyOfflineCatchup(
 
   const beforeBirths = state.totalBirths;
   const beforeArchive = state.lineageArchive.length;
+  const beforeMaxGen = state.maxGeneration;
+  const beforeStructures = state.structures.length;
+  const beforeMerges = state.totalMerges;
+  const beforeSeeds = state.discoveredSeeds.length;
+  const existingIds = new Set((state.eventLog ?? []).map((e) => e.id));
 
   // Cap simulation steps to keep headless 24h catch-up fast (< 50ms on mobile & desktop).
   const targetSteps = Math.min(100, Math.max(1, Math.ceil(simulatedSec / 6)));
@@ -1229,6 +1341,25 @@ export function applyOfflineCatchup(
       ? performance.now()
       : Date.now();
 
+  const offlineEvents = (state.eventLog ?? []).filter((e) => !existingIds.has(e.id));
+  for (const e of offlineEvents) {
+    e.isOffline = true;
+  }
+
+  const awayDigest =
+    clampedElapsedMs >= AWAY_DIGEST_MIN_MS
+      ? buildAwayDigest({
+          elapsedMs: clampedElapsedMs,
+          generationDelta: state.maxGeneration - beforeMaxGen,
+          structuresBuiltDelta: Math.max(0, state.structures.length - beforeStructures),
+          structuresUpgradedDelta: Math.max(0, state.totalMerges - beforeMerges),
+          newSeedsCount: Math.max(0, state.discoveredSeeds.length - beforeSeeds),
+          birthsDelta: state.totalBirths - beforeBirths,
+          archiveDelta: state.lineageArchive.length - beforeArchive,
+          events: offlineEvents,
+        })
+      : null;
+
   return {
     clampedElapsedMs,
     simulatedSec,
@@ -1236,6 +1367,7 @@ export function applyOfflineCatchup(
     durationMs: Math.max(0, endMs - startMs),
     birthsDelta: state.totalBirths - beforeBirths,
     archiveDelta: state.lineageArchive.length - beforeArchive,
+    awayDigest,
   };
 }
 
@@ -1363,6 +1495,10 @@ export function migrateStateToExpandedWorld(state: TerrariumState): TerrariumSta
   state.globalBuffLevel = state.globalBuffLevel ?? 0;
   state.filterBonus = state.filterBonus ?? 0;
   state.waterRetentionBonus = state.waterRetentionBonus ?? 0;
+  if (!Array.isArray(state.eventLog)) {
+    state.eventLog = [];
+  }
+  ensureBaselineSnapshot(state);
 
   const isLegacyScale =
     state.worldScale === undefined || state.worldScale < WORLD_SCALE - 0.05;

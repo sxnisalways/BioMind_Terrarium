@@ -131,6 +131,31 @@ export class AmbientSoundEngine {
     }
   }
 
+  playWelcomeChime(): void {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const notes = [329.63, 392.0, 523.25];
+    const baseTime = this.ctx.currentTime;
+    notes.forEach((freq, idx) => {
+      try {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const startAt = baseTime + idx * 0.16;
+        gain.gain.setValueAtTime(0.0001, startAt);
+        gain.gain.exponentialRampToValueAtTime(0.09, startAt + 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 1.8);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(startAt);
+        osc.stop(startAt + 1.9);
+      } catch {
+        // Ignore audio scheduling errors.
+      }
+    });
+  }
+
   dispose(): void {
     this.setEnabled(false);
     if (this.ctx) {

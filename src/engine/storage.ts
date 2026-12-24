@@ -1,4 +1,5 @@
 import { isValidCustomSeedRecord } from '../data/seedSchema';
+import { MAX_EVENT_LOG, ensureBaselineSnapshot } from './eventLog';
 import { isValidWeights } from './neural';
 import { migrateStateToExpandedWorld } from './simulation';
 import type {
@@ -90,6 +91,14 @@ export function validatePersistedPayload(raw: unknown): raw is PersistedTerrariu
     if (!Array.isArray(s.customSeeds)) return false;
   }
 
+  // Backward-compatible: eventLog and baselineSnapshot are optional (absent in TASK-001..004 saves).
+  if (s.eventLog !== undefined && !Array.isArray(s.eventLog)) {
+    return false;
+  }
+  if (s.baselineSnapshot !== undefined && (s.baselineSnapshot === null || typeof s.baselineSnapshot !== 'object')) {
+    return false;
+  }
+
   return true;
 }
 
@@ -178,6 +187,11 @@ export function loadTerrarium(
     parsed.state.customSeeds = Array.isArray(rawCustom)
       ? rawCustom.filter((c) => isValidCustomSeedRecord(c))
       : [];
+    const rawLog = parsed.state.eventLog;
+    parsed.state.eventLog = Array.isArray(rawLog)
+      ? rawLog.slice(-MAX_EVENT_LOG)
+      : [];
+    ensureBaselineSnapshot(parsed.state, new Date(parsed.savedAt).toISOString());
     migrateStateToExpandedWorld(parsed.state);
     return { payload: parsed, corrupted: false, warning: null };
   } catch {

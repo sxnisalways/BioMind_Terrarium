@@ -13,9 +13,9 @@ interface HudBarProps {
   activeBots: number;
   structureCount: number;
   audioEnabled: boolean;
-  activePanel: 'weather' | 'knowledge' | 'lineage' | null;
+  activePanel: 'weather' | 'knowledge' | 'lineage' | 'timeline' | null;
   onChangeSpeed: (speed: SimSpeed) => void;
-  onTogglePanel: (panel: 'weather' | 'knowledge' | 'lineage') => void;
+  onTogglePanel: (panel: 'weather' | 'knowledge' | 'lineage' | 'timeline') => void;
   onToggleAudio: () => void;
   onRecenter: () => void;
   onOpenReset: () => void;
@@ -141,14 +141,14 @@ export function HudBar({
         aria-label="เมนูควบคุม"
         className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center safe-bottom safe-x"
       >
-        <div className="pointer-events-auto hud-glass flex items-center gap-1.5 rounded-3xl p-1.5">
+        <div className="pointer-events-auto hud-glass flex items-center gap-1 rounded-3xl p-1.5 sm:gap-1.5">
           <button
             type="button"
             data-testid="dock-weather-btn"
             onClick={() => onTogglePanel('weather')}
             aria-label="อากาศ"
             aria-pressed={activePanel === 'weather'}
-            className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center rounded-2xl px-2 text-[10px] font-medium transition active:scale-95 ${
+            className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center rounded-2xl px-1.5 text-[10px] font-medium transition active:scale-95 sm:px-2 ${
               activePanel === 'weather'
                 ? 'bg-[#f6c768]/25 text-[#f6d178]'
                 : 'text-[#f3ead8]/85 hover:bg-white/10'
@@ -167,7 +167,7 @@ export function HudBar({
             onClick={() => onTogglePanel('knowledge')}
             aria-label="เมล็ดและซิงค์"
             aria-pressed={activePanel === 'knowledge'}
-            className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center rounded-2xl px-2 text-[10px] font-medium transition active:scale-95 ${
+            className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center rounded-2xl px-1.5 text-[10px] font-medium transition active:scale-95 sm:px-2 ${
               activePanel === 'knowledge'
                 ? 'bg-[#7ab66e]/30 text-[#b7e8ad]'
                 : 'text-[#f3ead8]/85 hover:bg-white/10'
@@ -187,7 +187,7 @@ export function HudBar({
             onClick={() => onTogglePanel('lineage')}
             aria-label="สายพันธุ์"
             aria-pressed={activePanel === 'lineage'}
-            className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center rounded-2xl px-2 text-[10px] font-medium transition active:scale-95 ${
+            className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center rounded-2xl px-1.5 text-[10px] font-medium transition active:scale-95 sm:px-2 ${
               activePanel === 'lineage'
                 ? 'bg-[#6be5e8]/25 text-[#9ef2f5]'
                 : 'text-[#f3ead8]/85 hover:bg-white/10'
@@ -200,6 +200,25 @@ export function HudBar({
               <path d="M9 17v2M15 17v2M8 5l-2-2M16 5l2-2" />
             </svg>
             <span className="mt-0.5 hidden sm:block">สายพันธุ์</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="dock-timeline-btn"
+            onClick={() => onTogglePanel('timeline')}
+            aria-label="ไทม์ไลน์"
+            aria-pressed={activePanel === 'timeline'}
+            className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center rounded-2xl px-1.5 text-[10px] font-medium transition active:scale-95 sm:px-2 ${
+              activePanel === 'timeline'
+                ? 'bg-[#f6c768]/25 text-[#ffe6a6]'
+                : 'text-[#f3ead8]/85 hover:bg-white/10'
+            }`}
+          >
+            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <circle cx="12" cy="12" r="8" />
+              <path d="M12 8v4l2.8 1.8" />
+            </svg>
+            <span className="mt-0.5 hidden sm:block">ไทม์ไลน์</span>
           </button>
 
           <button
