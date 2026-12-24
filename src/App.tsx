@@ -1,0 +1,575 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BotInspector } from './components/BotInspector';
+import { HudBar } from './components/HudBar';
+import { KnowledgeDrawer } from './components/KnowledgeDrawer';
+import { LineageDrawer } from './components/LineageDrawer';
+import { ResetModal } from './components/ResetModal';
+import { Toast } from './components/Toast';
+import { WeatherOverridePill } from './components/WeatherOverridePill';
+import { AmbientSoundEngine } from './engine/audio';
+import {
+  applyPan,
+  applyZoomAt,
+  computePresetCamera,
+  createInitialCamera,
+  screenToWorld,
+  stepCameraSmoothing,
+  worldToScreen,
+} from './engine/camera';
+import { deriveMorphology } from './engine/morphology';
+import { TerrariumRenderer, getClampedDpr } from './engine/renderer';
+import {
+  applyOfflineCatchup,
+  createInitialState,
+  stepSimulation,
+} from './engine/simulation';
+import { clearTerrarium, loadTerrarium, saveTerrarium } from './engine/storage';
+import type {
+  CameraState,
+  SimSpeed,
+  TerrariumState,
+  WeatherData,
+  WeatherOverrideMode,
+} from './engine/types';
+import {
+  createFallbackWeather,
+  fetchWeatherWithCache,
+  requestBrowserGeolocation,
+  resolveEffectiveWeather,
+  type WeatherCoords,
+} from './engine/weather';
+
+const AUTO_SAVE_INTERVAL_MS = 15_000;
+const HUD_SYNC_INTERVAL_MS = 180;
+const WEATHER_POLL_INTERVAL_MS = 15 * 60 * 1000;
+
+export function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<TerrariumRenderer | null>(null);
+  const audioRef = useRef<AmbientSoundEngine | null>(null);
+  const coordsRef = useRef<WeatherCoords | undefined>(undefined);
+  const corruptedRecoveredRef = useRef(false);
+
+  const initialBootRef = useRef<{
+    state: TerrariumState;
+    weatherOverride: WeatherOverrideMode;
+    toast: { message: string; tone: 'info' | 'warning' } | null;
+  } | null>(null);
+
+  if (!initialBootRef.current) {
+    const loaded = loadTerrarium();
+    let state: TerrariumState;
+    let weatherOverride: WeatherOverrideMode = 'auto';
+    let toast: { message: string; tone: 'info' | 'warning' } | null = null;
+
+    if (loaded.payload) {
+      state = loaded.payload.state;
+      weatherOverride = loaded.payload.weatherOverride;
+      const elapsedMs = Date.now() - loaded.payload.savedAt;
+      if (elapsedMs > 5_000) {
+        const catchupWeather = resolveEffectiveWeather(
+          createFallbackWeather(),
+          weatherOverride,
+        );
+        const result = applyOfflineCatchup(state, elapsedMs, catchupWeather);
+        const mins = Math.max(1, Math.round(result.simulatedSec / 60));
+        toast = {
+          message: `Welcome back — caught up ${mins >= 60 ? `${(mins / 60).toFixed(1)}h` : `${mins}m`} offline (${result.stepsRun} steps in ${result.durationMs.toFixed(1)}ms).`,
+          tone: 'info',
+        };
+      }
+    } else {
+      state = createInitialState();
+      if (loaded.corrupted && loaded.warning) {
+        corruptedRecoveredRef.current = true;
+        toast = { message: loaded.warning, tone: 'warning' };
+      }
+    }
+    initialBootRef.current = { state, weatherOverride, toast };
+  }
+
+  const stateRef = useRef<TerrariumState>(initialBootRef.current.state);
+  const weatherBaseRef = useRef<WeatherData>(createFallbackWeather());
+  const weatherOverrideRef = useRef<WeatherOverrideMode>(
+    initialBootRef.current.weatherOverride,
+  );
+  const effectiveWeatherRef = useRef<WeatherData>(
+    resolveEffectiveWeather(weatherBaseRef.current, weatherOverrideRef.current),
+  );
+  const speedRef = useRef<SimSpeed>(1);
+  const selectedBotIdRef = useRef<string | null>(null);
+  const cameraRef = useRef<CameraState>(
+    createInitialCamera(
+      typeof window !== 'undefined' ? window.innerWidth : 1280,
+      typeof window !== 'undefined' ? window.innerHeight : 800,
+    ),
+  );
+  const dprRef = useRef<number>(getClampedDpr());
+
+  const [speed, setSpeed] = useState<SimSpeed>(1);
+  const [overrideMode, setOverrideMode] = useState<WeatherOverrideMode>(
+    initialBootRef.current.weatherOverride,
+  );
+  const [effectiveWeather, setEffectiveWeather] = useState<WeatherData>(
+    effectiveWeatherRef.current,
+  );
+  const [activePanel, setActivePanel] = useState<'weather' | 'knowledge' | 'lineage' | null>(null);
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [toast, setToast] = useState<{ message: string; tone: 'info' | 'warning' } | null>(
+    initialBootRef.current.toast,
+  );
+  const [, setHudPulse] = useState(0);
+
+  useEffect(() => {
+    speedRef.current = speed;
+  }, [speed]);
+
+  useEffect(() => {
+    selectedBotIdRef.current = selectedBotId;
+  }, [selectedBotId]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 6500);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  const applyWeatherUpdate = useCallback(
+    (base: WeatherData, mode: WeatherOverrideMode) => {
+      weatherBaseRef.current = base;
+      weatherOverrideRef.current = mode;
+      const resolved = resolveEffectiveWeather(base, mode);
+      effectiveWeatherRef.current = resolved;
+      setEffectiveWeather(resolved);
+      audioRef.current?.updateFromWeather(resolved);
+    },
+    [],
+  );
+
+  const refreshWeather = useCallback(
+    async (forceRefresh = false) => {
+      const data = await fetchWeatherWithCache(coordsRef.current, { forceRefresh });
+      applyWeatherUpdate(data, weatherOverrideRef.current);
+    },
+    [applyWeatherUpdate],
+  );
+
+  // Weather bootstrap + periodic refresh
+  useEffect(() => {
+    void refreshWeather(false);
+    const id = window.setInterval(() => {
+      void refreshWeather(false);
+    }, WEATHER_POLL_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [refreshWeather]);
+
+  // Persistence: initial save, 15s auto-save, visibilitychange, pagehide, beforeunload
+  useEffect(() => {
+    const flush = () => {
+      saveTerrarium(stateRef.current, weatherOverrideRef.current);
+    };
+    flush();
+
+    const intervalId = window.setInterval(flush, AUTO_SAVE_INTERVAL_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+    };
+  }, []);
+
+  // Main Canvas 2D Loop & Gestural Camera
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    rendererRef.current = new TerrariumRenderer();
+    audioRef.current = new AmbientSoundEngine();
+    audioRef.current.updateFromWeather(effectiveWeatherRef.current);
+
+    let vw = window.innerWidth;
+    let vh = window.innerHeight;
+
+    const resizeCanvas = () => {
+      vw = Math.max(240, window.innerWidth);
+      vh = Math.max(240, window.innerHeight);
+      const dpr = getClampedDpr();
+      dprRef.current = dpr;
+      canvas.width = Math.round(vw * dpr);
+      canvas.height = Math.round(vh * dpr);
+      canvas.style.width = `${vw}px`;
+      canvas.style.height = `${vh}px`;
+      cameraRef.current = computePresetCamera(vw, vh);
+    };
+
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    // Expose read-only diagnostic bridge for automated verification
+    window.__BIOMIND_DEBUG__ = {
+      getTickCount: () => stateRef.current.tickCount,
+      getDpr: () => dprRef.current,
+      getCanvasInfo: () => ({
+        cssWidth: vw,
+        cssHeight: vh,
+        pixelWidth: canvas.width,
+        pixelHeight: canvas.height,
+        dpr: dprRef.current,
+      }),
+      getBotScreenCoords: () =>
+        stateRef.current.bots.map((b) => {
+          const pt = worldToScreen(cameraRef.current, b.x, b.y, vw, vh);
+          return {
+            id: b.id,
+            lineageId: b.lineageId,
+            x: pt.x,
+            y: pt.y,
+            radius: deriveMorphology(b).scale * cameraRef.current.zoom,
+          };
+        }),
+      getStateSummary: () => ({
+        activeBots: stateRef.current.bots.length,
+        maxGeneration: stateRef.current.maxGeneration,
+        structures: stateRef.current.structures.length,
+        lineageArchiveCount: stateRef.current.lineageArchive.length,
+        waterLevel: stateRef.current.waterLevel,
+        simTimeSec: stateRef.current.simTimeSec,
+        weatherOverride: weatherOverrideRef.current,
+        speed: speedRef.current,
+        tickCount: stateRef.current.tickCount,
+        corruptedRecovered: corruptedRecoveredRef.current,
+      }),
+      getCameraState: () => ({
+        x: cameraRef.current.x,
+        y: cameraRef.current.y,
+        zoom: cameraRef.current.zoom,
+      }),
+      forceSave: () => saveTerrarium(stateRef.current, weatherOverrideRef.current),
+    };
+
+    // Unified Pointer & Two-Finger Pinch Gesture Controller
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let pointerDownPos: { x: number; y: number; id: number } | null = null;
+    let movedDist = 0;
+    let lastPinchDist = 0;
+    let lastPinchMid: { x: number; y: number } | null = null;
+
+    const getPinchMetrics = () => {
+      const pts = Array.from(activePointers.values());
+      if (pts.length < 2) return null;
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      return {
+        dist: Math.hypot(dx, dy) || 1,
+        mid: { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 },
+      };
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      canvas.setPointerCapture?.(e.pointerId);
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 1) {
+        pointerDownPos = { x: e.clientX, y: e.clientY, id: e.pointerId };
+        movedDist = 0;
+      } else if (activePointers.size === 2) {
+        const pm = getPinchMetrics();
+        if (pm) {
+          lastPinchDist = pm.dist;
+          lastPinchMid = pm.mid;
+        }
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const prev = activePointers.get(e.pointerId);
+      if (!prev) return;
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size >= 2) {
+        const pm = getPinchMetrics();
+        if (pm && lastPinchDist > 0 && lastPinchMid) {
+          const zoomFactor = pm.dist / lastPinchDist;
+          cameraRef.current = applyZoomAt(
+            cameraRef.current,
+            zoomFactor,
+            pm.mid.x,
+            pm.mid.y,
+            vw,
+            vh,
+          );
+          cameraRef.current = applyPan(
+            cameraRef.current,
+            pm.mid.x - lastPinchMid.x,
+            pm.mid.y - lastPinchMid.y,
+          );
+          lastPinchDist = pm.dist;
+          lastPinchMid = pm.mid;
+        }
+        movedDist = 999;
+      } else {
+        movedDist += Math.hypot(dx, dy);
+        if (movedDist > 4) {
+          cameraRef.current = applyPan(cameraRef.current, dx, dy);
+        }
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) {
+        lastPinchDist = 0;
+        lastPinchMid = null;
+      }
+      if (pointerDownPos && pointerDownPos.id === e.pointerId && movedDist <= 10) {
+        // Tap hit-test against active bots
+        const worldPt = screenToWorld(cameraRef.current, e.clientX, e.clientY, vw, vh);
+        let pickedId: string | null = null;
+        let bestDist = 38 / Math.max(0.65, cameraRef.current.zoom);
+        for (const bot of stateRef.current.bots) {
+          const d = Math.hypot(bot.x - worldPt.x, bot.y - worldPt.y);
+          const hitRadius = Math.max(bestDist, deriveMorphology(bot).scale * 1.45);
+          if (d <= hitRadius && (pickedId === null || d < bestDist)) {
+            pickedId = bot.id;
+            bestDist = d;
+          }
+        }
+        if (pickedId) {
+          setSelectedBotId(pickedId);
+          setActivePanel(null);
+        } else {
+          setSelectedBotId(null);
+        }
+      }
+      if (activePointers.size === 0) {
+        pointerDownPos = null;
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0014);
+      cameraRef.current = applyZoomAt(cameraRef.current, factor, e.clientX, e.clientY, vw, vh);
+    };
+
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let hudTimerMs = 0;
+
+    const frame = (ts: number) => {
+      const rawDt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      lastTs = ts;
+
+      const currentSpeed = speedRef.current;
+      if (currentSpeed > 0) {
+        const totalSimDt = rawDt * currentSpeed;
+        const subSteps = currentSpeed <= 1 ? 1 : currentSpeed <= 4 ? 2 : 4;
+        const subDt = totalSimDt / subSteps;
+        for (let s = 0; s < subSteps; s++) {
+          stepSimulation(stateRef.current, subDt, effectiveWeatherRef.current);
+        }
+      }
+
+      cameraRef.current = stepCameraSmoothing(cameraRef.current, rawDt);
+
+      const dpr = dprRef.current;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rendererRef.current?.render(
+        ctx,
+        vw,
+        vh,
+        cameraRef.current,
+        stateRef.current,
+        effectiveWeatherRef.current,
+        selectedBotIdRef.current,
+        currentSpeed > 0 ? rawDt : rawDt * 0.25,
+      );
+
+      hudTimerMs += rawDt * 1000;
+      if (hudTimerMs >= HUD_SYNC_INTERVAL_MS) {
+        hudTimerMs = 0;
+        setHudPulse((p) => (p + 1) % 10000);
+      }
+
+      rafId = window.requestAnimationFrame(frame);
+    };
+
+    rafId = window.requestAnimationFrame(frame);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resizeCanvas);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('wheel', onWheel);
+      audioRef.current?.dispose();
+      audioRef.current = null;
+      delete window.__BIOMIND_DEBUG__;
+    };
+  }, []);
+
+  const handleSelectWeatherMode = (mode: WeatherOverrideMode) => {
+    setOverrideMode(mode);
+    applyWeatherUpdate(weatherBaseRef.current, mode);
+    saveTerrarium(stateRef.current, mode);
+  };
+
+  const handleUseMyLocation = async () => {
+    setLocating(true);
+    try {
+      const coords = await requestBrowserGeolocation();
+      coordsRef.current = coords;
+      const live = await fetchWeatherWithCache(coords, { forceRefresh: true });
+      setOverrideMode('auto');
+      applyWeatherUpdate(live, 'auto');
+      setToast({ message: `Weather synced to ${coords.locationLabel}`, tone: 'info' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Unable to access geolocation.',
+        tone: 'warning',
+      });
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const handleToggleAudio = () => {
+    const engine = audioRef.current;
+    if (!engine) return;
+    const enabled = engine.toggle();
+    setAudioEnabled(enabled);
+  };
+
+  const handleRecenter = () => {
+    cameraRef.current = computePresetCamera(window.innerWidth, window.innerHeight);
+  };
+
+  const handleConfirmReset = () => {
+    clearTerrarium();
+    const fresh = createInitialState();
+    stateRef.current = fresh;
+    corruptedRecoveredRef.current = false;
+    setSelectedBotId(null);
+    setActivePanel(null);
+    setShowResetModal(false);
+    setOverrideMode('auto');
+    applyWeatherUpdate(weatherBaseRef.current, 'auto');
+    saveTerrarium(fresh, 'auto');
+    setToast({ message: 'World reset to Generation-0 prototypes.', tone: 'info' });
+    setHudPulse((p) => p + 1);
+  };
+
+  const handleTogglePanel = (panel: 'weather' | 'knowledge' | 'lineage') => {
+    setActivePanel((cur) => (cur === panel ? null : panel));
+    if (panel !== 'lineage') {
+      setSelectedBotId(null);
+    }
+  };
+
+  const state = stateRef.current;
+  const selectedBot = selectedBotId
+    ? state.bots.find((b) => b.id === selectedBotId) ?? null
+    : null;
+
+  return (
+    <main className="relative h-full w-full overflow-hidden bg-[#1e2738]">
+      <canvas
+        ref={canvasRef}
+        data-testid="terrarium-canvas"
+        aria-label="BioMind Terrarium interactive canvas"
+        className="block h-full w-full touch-none cursor-grab active:cursor-grabbing"
+      />
+
+      <HudBar
+        weather={effectiveWeather}
+        speed={speed}
+        maxGeneration={state.maxGeneration}
+        activeBots={state.bots.length}
+        structureCount={state.structures.length}
+        audioEnabled={audioEnabled}
+        activePanel={activePanel}
+        onChangeSpeed={setSpeed}
+        onTogglePanel={handleTogglePanel}
+        onToggleAudio={handleToggleAudio}
+        onRecenter={handleRecenter}
+        onOpenReset={() => setShowResetModal(true)}
+      />
+
+      {toast && (
+        <Toast
+          message={toast.message}
+          tone={toast.tone}
+          onDismiss={() => setToast(null)}
+        />
+      )}
+
+      {activePanel === 'weather' && (
+        <WeatherOverridePill
+          weather={effectiveWeather}
+          overrideMode={overrideMode}
+          onSelectMode={handleSelectWeatherMode}
+          onUseMyLocation={() => void handleUseMyLocation()}
+          onRefreshLive={() => void refreshWeather(true)}
+          onClose={() => setActivePanel(null)}
+          locating={locating}
+        />
+      )}
+
+      {activePanel === 'knowledge' && (
+        <KnowledgeDrawer
+          discoveredSeeds={state.discoveredSeeds}
+          seedCounts={state.seedCollectionCounts}
+          structures={state.structures}
+          onClose={() => setActivePanel(null)}
+        />
+      )}
+
+      {activePanel === 'lineage' && (
+        <LineageDrawer
+          activeBots={state.bots}
+          archive={state.lineageArchive}
+          onInspectBot={(id) => {
+            setSelectedBotId(id);
+            setActivePanel(null);
+          }}
+          onClose={() => setActivePanel(null)}
+        />
+      )}
+
+      {selectedBot && (
+        <BotInspector
+          bot={selectedBot}
+          onClose={() => setSelectedBotId(null)}
+        />
+      )}
+
+      {showResetModal && (
+        <ResetModal
+          onCancel={() => setShowResetModal(false)}
+          onConfirm={handleConfirmReset}
+        />
+      )}
+    </main>
+  );
+}
