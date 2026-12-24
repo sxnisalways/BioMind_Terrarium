@@ -144,12 +144,52 @@ const RECIPE_MAP = new Map(
   SYNERGY_RECIPES.map((recipe) => [recipe.id, recipe]),
 );
 
-export function getSeedById(id: SeedId): KnowledgeSeed {
+export function getSeedById(
+  id: SeedId,
+  customSeeds?: Array<{
+    id: string;
+    label: string;
+    category: string;
+    color?: string;
+    glow: KnowledgeSeed['glow'];
+    traits?: string[];
+  }>,
+): KnowledgeSeed {
   const seed = SEED_MAP.get(id);
-  if (!seed) {
-    throw new Error(`Unknown starter seed: ${id}`);
+  if (seed) return seed;
+
+  const custom = customSeeds?.find((c) => c.id === id);
+  if (custom) {
+    const mappedCategory: KnowledgeSeed['category'] =
+      custom.category === 'environment' ||
+      custom.category === 'structure' ||
+      custom.category === 'cognition' ||
+      custom.category === 'adaptation'
+        ? custom.category
+        : 'cognition';
+    return {
+      id: custom.id,
+      name: custom.label,
+      category: mappedCategory,
+      color: custom.color ?? '#f4ca76',
+      glow: custom.glow,
+      description: `Imported knowledge seed (${custom.category}).`,
+      morphologyAffinity:
+        custom.traits && custom.traits.length > 0
+          ? custom.traits.join(', ')
+          : 'Adaptive Bioluminescence',
+    };
   }
-  return seed;
+
+  return {
+    id,
+    name: id.replace(/_/g, ' '),
+    category: 'cognition',
+    color: '#d8c9f2',
+    glow: 'spore',
+    description: 'Imported knowledge spore drifting through the dome.',
+    morphologyAffinity: 'Adaptive Trait',
+  };
 }
 
 export function getRecipeByKind(id: SynergyRecipe['id']): SynergyRecipe {

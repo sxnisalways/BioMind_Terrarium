@@ -17,15 +17,34 @@ import {
   worldToScreen,
 } from './engine/camera';
 import { deriveMorphology } from './engine/morphology';
+import {
+  exportBrainCheckpoint,
+  serializeBrainCheckpoint,
+  type BrainCheckpointV1,
+} from './engine/neural';
 import { TerrariumRenderer, getClampedDpr } from './engine/renderer';
+import {
+  clearSyncConfig,
+  downloadJsonFile,
+  loadSyncConfig,
+  pullSeedsFromSheet,
+  pushLogToSheet,
+  saveSyncConfig,
+  type SheetsSyncConfig,
+} from './engine/sheetsSync';
 import {
   applyOfflineCatchup,
   createInitialState,
+  getBestBot,
+  injectBrainCheckpointBot,
+  mergeAndDropCustomSeeds,
   stepSimulation,
 } from './engine/simulation';
 import { clearTerrarium, loadTerrarium, saveTerrarium } from './engine/storage';
 import type {
+  Bot,
   CameraState,
+  CustomKnowledgeSeed,
   SimSpeed,
   TerrariumState,
   WeatherData,
@@ -118,6 +137,8 @@ export function App() {
   const [showResetModal, setShowResetModal] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [syncConfig, setSyncConfig] = useState<SheetsSyncConfig>(() => loadSyncConfig());
+  const [syncBusy, setSyncBusy] = useState(false);
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'warning' } | null>(
     initialBootRef.current.toast,
   );
@@ -250,6 +271,8 @@ export function App() {
         speed: speedRef.current,
         tickCount: stateRef.current.tickCount,
         corruptedRecovered: corruptedRecoveredRef.current,
+        customSeedsCount: stateRef.current.customSeeds?.length ?? 0,
+        sporesCount: stateRef.current.spores.length,
       }),
       getCameraState: () => ({
         x: cameraRef.current.x,
@@ -487,7 +510,140 @@ export function App() {
     }
   };
 
+  const handleImportSeeds = (seeds: CustomKnowledgeSeed[], sourceLabel: string) => {
+    const outcome = mergeAndDropCustomSeeds(stateRef.current, seeds);
+    saveTerrarium(stateRef.current, weatherOverrideRef.current);
+    setHudPulse((p) => p + 1);
+    setToast({
+      message: `Imported ${sourceLabel}: +${outcome.added.length} new, ${outcome.updated.length} upgraded (${outcome.unchangedCount} unchanged). Dropped ${outcome.spawnedCount} glowing spore(s).`,
+      tone: 'info',
+    });
+  };
+
+  const handleSaveSyncUrl = (url: string) => {
+    const next: SheetsSyncConfig = {
+      ...syncConfig,
+      webAppUrl: url,
+      lastStatus: 'Endpoint saved locally.',
+    };
+    setSyncConfig(next);
+    saveSyncConfig(next);
+    setToast({ message: 'Google Sheets Web App URL saved locally.', tone: 'info' });
+  };
+
+  const handleClearSyncUrl = () => {
+    clearSyncConfig();
+    const empty: SheetsSyncConfig = {
+      webAppUrl: '',
+      lastPullAt: null,
+      lastPullCount: 0,
+      lastPushAt: null,
+      lastStatus: null,
+    };
+    setSyncConfig(empty);
+    setToast({ message: 'Cleared Google Sheets sync configuration.', tone: 'info' });
+  };
+
+  const handlePullSheets = async () => {
+    if (!syncConfig.webAppUrl) return;
+    setSyncBusy(true);
+    try {
+      const result = await pullSeedsFromSheet(syncConfig.webAppUrl);
+      const nowIso = new Date().toISOString();
+      if (!result.ok) {
+        const next = { ...syncConfig, lastStatus: `Pull error: ${result.error ?? 'Failed'}` };
+        setSyncConfig(next);
+        saveSyncConfig(next);
+        setToast({ message: result.error ?? 'Failed to pull seeds from Sheets.', tone: 'warning' });
+        return;
+      }
+      const outcome = mergeAndDropCustomSeeds(stateRef.current, result.seeds);
+      saveTerrarium(stateRef.current, weatherOverrideRef.current);
+      const next: SheetsSyncConfig = {
+        ...syncConfig,
+        lastPullAt: nowIso,
+        lastPullCount: result.seeds.length,
+        lastStatus: `Pulled ${result.seeds.length} seed(s) (+${outcome.added.length} new, ${outcome.updated.length} upgraded).`,
+      };
+      setSyncConfig(next);
+      saveSyncConfig(next);
+      setHudPulse((p) => p + 1);
+      setToast({
+        message: `Sheets pull ok: ${outcome.spawnedCount} spore(s) dropped into dome.`,
+        tone: 'info',
+      });
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handlePushSheets = async () => {
+    if (!syncConfig.webAppUrl) return;
+    setSyncBusy(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const result = await pushLogToSheet(syncConfig.webAppUrl, stateRef.current, { nowIso });
+      if (!result.ok) {
+        const next = { ...syncConfig, lastStatus: `Push error: ${result.error ?? 'Failed'}` };
+        setSyncConfig(next);
+        saveSyncConfig(next);
+        setToast({ message: result.error ?? 'Failed to push log to Sheets.', tone: 'warning' });
+        return;
+      }
+      const next: SheetsSyncConfig = {
+        ...syncConfig,
+        lastPushAt: nowIso,
+        lastStatus: `Pushed Gen ${result.payload.generation} (${result.payload.activeBots} bots, ${result.payload.structuresCount} structures).`,
+      };
+      setSyncConfig(next);
+      saveSyncConfig(next);
+      setToast({ message: 'Sanitized ecosystem summary pushed to Google Sheets.', tone: 'info' });
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleExportBotCheckpoint = (bot: Bot, source: 'terrarium_best' | 'terrarium_bot') => {
+    const checkpoint = exportBrainCheckpoint({
+      genome: bot.genome,
+      generation: bot.generation,
+      fitness: bot.fitness,
+      source,
+    });
+    const json = serializeBrainCheckpoint(checkpoint);
+    downloadJsonFile('biomind_brain_checkpoint_v1.json', json);
+    setToast({
+      message: `Exported ${bot.lineageId} brain checkpoint (10→10→4) for Colab.`,
+      tone: 'info',
+    });
+  };
+
+  const handleExportBestBrain = () => {
+    const best = getBestBot(stateRef.current);
+    if (!best) {
+      setToast({ message: 'No active bot available to export.', tone: 'warning' });
+      return;
+    }
+    handleExportBotCheckpoint(best, 'terrarium_best');
+  };
+
+  const handleImportBrainCheckpoint = (checkpoint: BrainCheckpointV1) => {
+    const outcome = injectBrainCheckpointBot(stateRef.current, checkpoint);
+    saveTerrarium(stateRef.current, weatherOverrideRef.current);
+    setSelectedBotId(outcome.bot.id);
+    setActivePanel(null);
+    setHudPulse((p) => p + 1);
+    const archivedNote = outcome.archivedBotId
+      ? ' (oldest/lowest-fitness archived to respect 16-bot cap)'
+      : '';
+    setToast({
+      message: `Injected Colab Upgraded bot ${outcome.bot.lineageId}${archivedNote}.`,
+      tone: 'info',
+    });
+  };
+
   const state = stateRef.current;
+  const bestBot = getBestBot(state);
   const selectedBot = selectedBotId
     ? state.bots.find((b) => b.id === selectedBotId) ?? null
     : null;
@@ -540,7 +696,27 @@ export function App() {
         <KnowledgeDrawer
           discoveredSeeds={state.discoveredSeeds}
           seedCounts={state.seedCollectionCounts}
+          customSeeds={state.customSeeds ?? []}
           structures={state.structures}
+          bestBotSummary={
+            bestBot
+              ? {
+                  lineageId: bestBot.lineageId,
+                  generation: bestBot.generation,
+                  fitness: bestBot.fitness,
+                }
+              : null
+          }
+          syncConfig={syncConfig}
+          syncBusy={syncBusy}
+          onImportSeeds={handleImportSeeds}
+          onSaveSyncUrl={handleSaveSyncUrl}
+          onClearSyncUrl={handleClearSyncUrl}
+          onPullSheets={() => void handlePullSheets()}
+          onPushSheets={() => void handlePushSheets()}
+          onExportBestBrain={handleExportBestBrain}
+          onImportBrainCheckpoint={handleImportBrainCheckpoint}
+          onFeedback={(message, tone) => setToast({ message, tone })}
           onClose={() => setActivePanel(null)}
         />
       )}
@@ -560,6 +736,8 @@ export function App() {
       {selectedBot && (
         <BotInspector
           bot={selectedBot}
+          customSeeds={state.customSeeds}
+          onExportCheckpoint={(bot) => handleExportBotCheckpoint(bot, 'terrarium_bot')}
           onClose={() => setSelectedBotId(null)}
         />
       )}

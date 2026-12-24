@@ -28,6 +28,8 @@ export interface BioMindDebugBridge {
     speed: number;
     tickCount: number;
     corruptedRecovered: boolean;
+    customSeedsCount: number;
+    sporesCount: number;
   };
   getCameraState: () => { x: number; y: number; zoom: number };
   forceSave: () => boolean;

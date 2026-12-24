@@ -1,3 +1,4 @@
+import { isValidCustomSeedRecord } from '../data/seedSchema';
 import { isValidWeights } from './neural';
 import type {
   PersistedTerrariumPayload,
@@ -81,6 +82,11 @@ export function validatePersistedPayload(raw: unknown): raw is PersistedTerrariu
     if (typeof r.id !== 'string' || typeof r.kind !== 'string' || !isFiniteNumber(r.integrity)) {
       return false;
     }
+  }
+
+  // Backward-compatible: customSeeds is optional (absent in TASK-001 saves).
+  if (s.customSeeds !== undefined) {
+    if (!Array.isArray(s.customSeeds)) return false;
   }
 
   return true;
@@ -167,6 +173,10 @@ export function loadTerrarium(
         warning: 'Saved terrarium snapshot was invalid; restored a fresh ecosystem.',
       };
     }
+    const rawCustom = parsed.state.customSeeds;
+    parsed.state.customSeeds = Array.isArray(rawCustom)
+      ? rawCustom.filter((c) => isValidCustomSeedRecord(c))
+      : [];
     return { payload: parsed, corrupted: false, warning: null };
   } catch {
     storage.removeItem?.(STORAGE_KEY);

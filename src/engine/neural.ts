@@ -283,3 +283,220 @@ export function isValidWeights(weights: unknown): weights is NeuralWeights {
     checkArr(w.bO, OUTPUT_SIZE)
   );
 }
+
+export const BRAIN_CHECKPOINT_SCHEMA = 'biomind_brain_checkpoint_v1' as const;
+export const BRAIN_CHECKPOINT_VERSION = '1.0' as const;
+export const MAX_CHECKPOINT_BYTES = 256 * 1024;
+
+export interface BrainCheckpointV1 {
+  schema: typeof BRAIN_CHECKPOINT_SCHEMA;
+  schemaVersion: typeof BRAIN_CHECKPOINT_VERSION;
+  exportedAt: string;
+  source: 'terrarium_best' | 'terrarium_bot' | 'colab_upgraded';
+  lineageTag: string;
+  generation: number;
+  fitness: number;
+  architecture: {
+    inputSize: typeof INPUT_SIZE;
+    hiddenSize: typeof HIDDEN_SIZE;
+    outputSize: typeof OUTPUT_SIZE;
+    activation: 'tanh';
+  };
+  genome: Genome;
+  notes?: string;
+}
+
+export type BrainCheckpointValidationResult =
+  | { ok: true; checkpoint: BrainCheckpointV1 }
+  | { ok: false; error: string };
+
+const MORPHOLOGY_KEYS: Array<keyof MorphologyGenes> = [
+  'bodyScale',
+  'hueShift',
+  'limbPotential',
+  'antennaePotential',
+  'mossCapPotential',
+  'acousticFinPotential',
+  'pincerPotential',
+  'biolumPotential',
+];
+
+export function isValidMorphology(raw: unknown): raw is MorphologyGenes {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const m = raw as Record<string, unknown>;
+  return MORPHOLOGY_KEYS.every((key) => {
+    const val = m[key];
+    return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 1;
+  });
+}
+
+export function exportBrainCheckpoint(params: {
+  genome: Genome;
+  generation: number;
+  fitness: number;
+  source?: BrainCheckpointV1['source'];
+  notes?: string;
+  exportedAt?: string;
+}): BrainCheckpointV1 {
+  return {
+    schema: BRAIN_CHECKPOINT_SCHEMA,
+    schemaVersion: BRAIN_CHECKPOINT_VERSION,
+    exportedAt: params.exportedAt ?? new Date().toISOString(),
+    source: params.source ?? 'terrarium_best',
+    lineageTag: params.genome.lineageTag,
+    generation: Math.max(0, Math.floor(params.generation)),
+    fitness: Number.isFinite(params.fitness) ? Number(params.fitness.toFixed(3)) : 0,
+    architecture: {
+      inputSize: INPUT_SIZE,
+      hiddenSize: HIDDEN_SIZE,
+      outputSize: OUTPUT_SIZE,
+      activation: 'tanh',
+    },
+    genome: cloneGenome(params.genome),
+    ...(params.notes ? { notes: params.notes.slice(0, 200) } : {}),
+  };
+}
+
+export function serializeBrainCheckpoint(checkpoint: BrainCheckpointV1): string {
+  return JSON.stringify(checkpoint, null, 2);
+}
+
+export function validateBrainCheckpoint(raw: unknown): BrainCheckpointValidationResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Invalid brain checkpoint: expected a JSON object.' };
+  }
+
+  const obj = raw as Record<string, unknown>;
+
+  if (obj.schema !== undefined && obj.schema !== BRAIN_CHECKPOINT_SCHEMA) {
+    return {
+      ok: false,
+      error: `Invalid checkpoint schema. Expected "${BRAIN_CHECKPOINT_SCHEMA}".`,
+    };
+  }
+  if (obj.schemaVersion !== BRAIN_CHECKPOINT_VERSION) {
+    return {
+      ok: false,
+      error: `Unsupported checkpoint schemaVersion "${String(obj.schemaVersion ?? '')}". Expected "${BRAIN_CHECKPOINT_VERSION}".`,
+    };
+  }
+
+  if (!obj.architecture || typeof obj.architecture !== 'object' || Array.isArray(obj.architecture)) {
+    return { ok: false, error: 'Missing architecture specification (expected 10 -> 10 -> 4).' };
+  }
+  const arch = obj.architecture as Record<string, unknown>;
+  if (
+    arch.inputSize !== INPUT_SIZE ||
+    arch.hiddenSize !== HIDDEN_SIZE ||
+    arch.outputSize !== OUTPUT_SIZE
+  ) {
+    return {
+      ok: false,
+      error: `Incompatible network architecture (${String(arch.inputSize)} -> ${String(arch.hiddenSize)} -> ${String(arch.outputSize)}). Required: ${INPUT_SIZE} -> ${HIDDEN_SIZE} -> ${OUTPUT_SIZE}.`,
+    };
+  }
+
+  if (!obj.genome || typeof obj.genome !== 'object' || Array.isArray(obj.genome)) {
+    return { ok: false, error: 'Missing genome object in brain checkpoint.' };
+  }
+  const genome = obj.genome as Record<string, unknown>;
+
+  if (!isValidWeights(genome.weights)) {
+    return {
+      ok: false,
+      error: `Invalid neural weights: all values must be finite numbers (no NaN/Infinity) with layer shapes wIH=${INPUT_SIZE * HIDDEN_SIZE}, bH=${HIDDEN_SIZE}, wHO=${HIDDEN_SIZE * OUTPUT_SIZE}, bO=${OUTPUT_SIZE}.`,
+    };
+  }
+
+  if (!isValidMorphology(genome.morphology)) {
+    return {
+      ok: false,
+      error: 'Invalid morphology genes: all 8 traits must be finite numbers in [0.0, 1.0].',
+    };
+  }
+
+  const rawTag =
+    typeof genome.lineageTag === 'string' && genome.lineageTag.trim()
+      ? genome.lineageTag.trim()
+      : typeof obj.lineageTag === 'string' && obj.lineageTag.trim()
+        ? obj.lineageTag.trim()
+        : '';
+  if (!rawTag) {
+    return { ok: false, error: 'Brain checkpoint is missing a non-empty lineageTag.' };
+  }
+
+  const generation =
+    typeof obj.generation === 'number' && Number.isFinite(obj.generation) && obj.generation >= 0
+      ? Math.floor(obj.generation)
+      : 0;
+  const fitness =
+    typeof obj.fitness === 'number' && Number.isFinite(obj.fitness) ? obj.fitness : 0;
+  const source: BrainCheckpointV1['source'] =
+    obj.source === 'terrarium_best' ||
+    obj.source === 'terrarium_bot' ||
+    obj.source === 'colab_upgraded'
+      ? obj.source
+      : 'colab_upgraded';
+  const exportedAt =
+    typeof obj.exportedAt === 'string' && !Number.isNaN(Date.parse(obj.exportedAt))
+      ? obj.exportedAt
+      : new Date().toISOString();
+
+  return {
+    ok: true,
+    checkpoint: {
+      schema: BRAIN_CHECKPOINT_SCHEMA,
+      schemaVersion: BRAIN_CHECKPOINT_VERSION,
+      exportedAt,
+      source,
+      lineageTag: rawTag.slice(0, 32),
+      generation,
+      fitness,
+      architecture: {
+        inputSize: INPUT_SIZE,
+        hiddenSize: HIDDEN_SIZE,
+        outputSize: OUTPUT_SIZE,
+        activation: 'tanh',
+      },
+      genome: {
+        weights: {
+          wIH: [...genome.weights.wIH],
+          bH: [...genome.weights.bH],
+          wHO: [...genome.weights.wHO],
+          bO: [...genome.weights.bO],
+        },
+        morphology: { ...genome.morphology },
+        lineageTag: rawTag.slice(0, 32),
+      },
+      ...(typeof obj.notes === 'string' ? { notes: obj.notes.slice(0, 200) } : {}),
+    },
+  };
+}
+
+export function parseBrainCheckpointJson(
+  rawJson: string,
+  fileSizeBytes?: number,
+): BrainCheckpointValidationResult {
+  const byteLen =
+    fileSizeBytes ??
+    (typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(rawJson).byteLength
+      : rawJson.length * 2);
+  if (byteLen > MAX_CHECKPOINT_BYTES) {
+    return {
+      ok: false,
+      error: `Checkpoint file is too large (${Math.round(byteLen / 1024)} KB). Max allowed size is 256 KB.`,
+    };
+  }
+  if (!rawJson.trim()) {
+    return { ok: false, error: 'Checkpoint JSON is empty.' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { ok: false, error: 'Malformed checkpoint JSON: could not parse file.' };
+  }
+  return validateBrainCheckpoint(parsed);
+}
+

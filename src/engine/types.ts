@@ -1,6 +1,6 @@
 export type EcoZoneId = 'sky' | 'ledge' | 'plateau' | 'basin';
 
-export type SeedId =
+export type StarterSeedId =
   | 'pm25'
   | 'moss'
   | 'rain'
@@ -11,6 +11,22 @@ export type SeedId =
   | 'risk_guard'
   | 'curiosity'
   | 'signal';
+
+export type SeedId = StarterSeedId | (string & {});
+
+export type SeedPackSource = 'takeout_2026' | 'sheets_sync' | 'manual';
+
+export interface CustomKnowledgeSeed {
+  id: string;
+  label: string;
+  category: string;
+  weight: number;
+  color?: string;
+  traits?: string[];
+  source: SeedPackSource;
+  glow: 'amber' | 'cyan' | 'moss' | 'rose' | 'spore';
+  importedAt: string;
+}
 
 export type StructureKind =
   | 'moss_filter_tower'
@@ -225,6 +241,7 @@ export interface TerrariumState {
   sporeSpawnTimer: number;
   nutrientSpawnTimer: number;
   soundPulseTimer: number;
+  customSeeds?: CustomKnowledgeSeed[];
 }
 
 export interface OfflineCatchupResult {

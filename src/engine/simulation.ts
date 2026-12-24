@@ -1,3 +1,4 @@
+import { mergeCustomSeeds } from '../data/seedSchema';
 import {
   STARTER_SEEDS,
   createEmptySeedCounts,
@@ -24,10 +25,12 @@ import {
   createRandomGenome,
   forwardPass,
   mutateGenome,
+  type BrainCheckpointV1,
   type RngFn,
 } from './neural';
 import type {
   Bot,
+  CustomKnowledgeSeed,
   FloatingSpore,
   Genome,
   LineageRecord,
@@ -139,18 +142,44 @@ export function createBot(
   };
 }
 
-export function spawnSpore(state: TerrariumState, rng: RngFn = Math.random): FloatingSpore {
-  const seed = STARTER_SEEDS[Math.floor(rng() * STARTER_SEEDS.length) % STARTER_SEEDS.length];
-  const x = DOME_CX + (rng() - 0.5) * 560;
-  const y = 148 + rng() * 140;
+function pickWeightedSeedId(state: TerrariumState, rng: RngFn): SeedId {
+  const custom = state.customSeeds ?? [];
+  if (custom.length === 0) {
+    return STARTER_SEEDS[Math.floor(rng() * STARTER_SEEDS.length) % STARTER_SEEDS.length].id;
+  }
+  const starterWeight = STARTER_SEEDS.length * 0.55;
+  const customWeightSum = custom.reduce((acc, s) => acc + Math.max(0.1, s.weight), 0);
+  const roll = rng() * (starterWeight + customWeightSum);
+  if (roll < starterWeight) {
+    return STARTER_SEEDS[Math.floor(rng() * STARTER_SEEDS.length) % STARTER_SEEDS.length].id;
+  }
+  let cursor = starterWeight;
+  for (const s of custom) {
+    cursor += Math.max(0.1, s.weight);
+    if (roll <= cursor) {
+      return s.id;
+    }
+  }
+  return custom[custom.length - 1].id;
+}
+
+export function spawnSpore(
+  state: TerrariumState,
+  rng: RngFn = Math.random,
+  explicitSeedId?: SeedId,
+  fromTopCanopy = false,
+): FloatingSpore {
+  const seedId = explicitSeedId ?? pickWeightedSeedId(state, rng);
+  const x = DOME_CX + (rng() - 0.5) * (fromTopCanopy ? 480 : 560);
+  const y = fromTopCanopy ? 128 + rng() * 68 : 148 + rng() * 140;
   const clamped = clampToDome(x, y, 52);
   return {
     id: allocId(state, 'spore'),
-    seedId: seed.id,
+    seedId,
     x: clamped.x,
     y: clamped.y,
     vx: (rng() - 0.5) * 16,
-    vy: 8 + rng() * 9,
+    vy: fromTopCanopy ? 16 + rng() * 12 : 8 + rng() * 9,
     swayOffset: rng() * Math.PI * 2,
     ageSec: 0,
   };
@@ -979,3 +1008,119 @@ export function applyOfflineCatchup(
     archiveDelta: state.lineageArchive.length - beforeArchive,
   };
 }
+
+export const MAX_BURST_SPORES = 22;
+
+export interface SeedImportOutcome {
+  added: CustomKnowledgeSeed[];
+  updated: CustomKnowledgeSeed[];
+  unchangedCount: number;
+  spawnedCount: number;
+  totalCustomSeeds: number;
+}
+
+/**
+ * Merges validated imported seeds into state.customSeeds and drops glowing spores
+ * from the top Sky Canopy so bots can immediately discover them.
+ */
+export function mergeAndDropCustomSeeds(
+  state: TerrariumState,
+  incoming: CustomKnowledgeSeed[],
+  rng: RngFn = Math.random,
+): SeedImportOutcome {
+  const existing = state.customSeeds ?? [];
+  const mergedResult = mergeCustomSeeds(existing, incoming);
+  state.customSeeds = mergedResult.merged;
+
+  const toSpawn = [...mergedResult.added, ...mergedResult.updated].slice(0, 12);
+  let spawnedCount = 0;
+
+  for (const seed of toSpawn) {
+    if (state.spores.length >= MAX_BURST_SPORES) {
+      state.spores.shift();
+    }
+    state.spores.push(spawnSpore(state, rng, seed.id, true));
+    spawnedCount += 1;
+  }
+
+  return {
+    added: mergedResult.added,
+    updated: mergedResult.updated,
+    unchangedCount: mergedResult.unchangedCount,
+    spawnedCount,
+    totalCustomSeeds: state.customSeeds.length,
+  };
+}
+
+export function getBestBot(state: TerrariumState): Bot | null {
+  if (state.bots.length === 0) return null;
+  let best = state.bots[0];
+  for (let i = 1; i < state.bots.length; i++) {
+    if (state.bots[i].fitness > best.fitness) {
+      best = state.bots[i];
+    }
+  }
+  return best;
+}
+
+export interface CheckpointInjectionOutcome {
+  bot: Bot;
+  archivedBotId: string | null;
+}
+
+/**
+ * Injects a validated Colab brain checkpoint as a "Colab Upgraded" prototype.
+ * Strictly preserves MAX_ACTIVE_BOTS <= 16 by archiving the oldest/lowest-fitness
+ * existing bot to Lineage Archive if the dome is already full.
+ */
+export function injectBrainCheckpointBot(
+  state: TerrariumState,
+  checkpoint: BrainCheckpointV1,
+  rng: RngFn = Math.random,
+): CheckpointInjectionOutcome {
+  let archivedBotId: string | null = null;
+
+  while (state.bots.length >= MAX_ACTIVE_BOTS) {
+    let worstIdx = 0;
+    let worstScore = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < state.bots.length; i++) {
+      const b = state.bots[i];
+      const retentionScore = b.fitness - b.ageSec * 0.15;
+      if (retentionScore < worstScore) {
+        worstScore = retentionScore;
+        worstIdx = i;
+      }
+    }
+    const [retired] = state.bots.splice(worstIdx, 1);
+    recordLineageRetirement(state, retired, 'population_cap');
+    archivedBotId = retired.id;
+  }
+
+  const baseTag = checkpoint.lineageTag.startsWith('Colab-')
+    ? checkpoint.lineageTag
+    : `Colab-${checkpoint.lineageTag}`;
+  const lineageTag = baseTag.slice(0, 24);
+  const nextGen = Math.max(checkpoint.generation, state.maxGeneration) + 1;
+
+  const injected = createBot(state, {
+    x: DOME_CX + (rng() - 0.5) * 140,
+    y: 440,
+    genome: cloneGenome(checkpoint.genome),
+    lineageTag,
+    generation: nextGen,
+    parentId: null,
+    energy: 92,
+    rng,
+  });
+
+  state.bots.push(injected);
+  state.totalBirths += 1;
+  if (injected.generation > state.maxGeneration) {
+    state.maxGeneration = injected.generation;
+  }
+
+  enforcePopulationBounds(state, rng);
+
+  return { bot: injected, archivedBotId };
+}
+

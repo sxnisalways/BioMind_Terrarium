@@ -27,12 +27,12 @@ export function computePresetCamera(viewportW: number, viewportH: number): Camer
     };
   }
 
-  // Landscape iPad & Desktop: frame entire cross-section dome cleanly with HUD breathing room
-  const domeSpan = DOME_RADIUS * 2 + 54;
-  const usableW = Math.max(200, safeW - 44);
-  const usableH = Math.max(200, safeH - 138);
+  // Landscape iPad & Desktop: frame entire cross-section dome generously with clean HUD clearance
+  const domeSpan = DOME_RADIUS * 2 + 24;
+  const usableW = Math.max(200, safeW - 36);
+  const usableH = Math.max(200, safeH - 108);
   const zoom = clampZoom(Math.min(usableW / domeSpan, usableH / domeSpan));
-  const centerY = DOME_CY - 8;
+  const centerY = DOME_CY - 4;
   return {
     x: DOME_CX,
     y: centerY,

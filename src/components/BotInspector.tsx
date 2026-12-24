@@ -2,10 +2,12 @@ import { getSeedById } from '../data/starterSeeds';
 import { getZoneLabel } from '../engine/ecoZones';
 import { deriveMorphology } from '../engine/morphology';
 import { INPUT_LABELS, OUTPUT_LABELS } from '../engine/neural';
-import type { Bot } from '../engine/types';
+import type { Bot, CustomKnowledgeSeed } from '../engine/types';
 
 interface BotInspectorProps {
   bot: Bot;
+  customSeeds?: CustomKnowledgeSeed[];
+  onExportCheckpoint?: (bot: Bot) => void;
   onClose: () => void;
 }
 
@@ -34,7 +36,12 @@ function BipolarBar({ label, value }: { label: string; value: number }) {
   );
 }
 
-export function BotInspector({ bot, onClose }: BotInspectorProps) {
+export function BotInspector({
+  bot,
+  customSeeds,
+  onExportCheckpoint,
+  onClose,
+}: BotInspectorProps) {
   const morph = deriveMorphology(bot);
   const energyPct = Math.round((bot.energy / Math.max(1, bot.maxEnergy)) * 100);
 
@@ -102,6 +109,18 @@ export function BotInspector({ bot, onClose }: BotInspectorProps) {
           </div>
         </div>
 
+        {/* Export Brain Checkpoint Button */}
+        {onExportCheckpoint && (
+          <button
+            type="button"
+            data-testid="inspector-export-brain-btn"
+            onClick={() => onExportCheckpoint(bot)}
+            className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[#f6c768]/50 bg-[#f6c768]/18 px-3 text-xs font-semibold text-[#ffe8b3] hover:bg-[#f6c768]/28"
+          >
+            Export Brain Checkpoint (.json)
+          </button>
+        )}
+
         {/* Morphology & Skills */}
         <div>
           <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#f3ead8]/70">
@@ -159,7 +178,7 @@ export function BotInspector({ bot, onClose }: BotInspectorProps) {
           ) : (
             <div className="flex flex-wrap gap-1.5">
               {bot.seedsCollected.map((id, idx) => {
-                const seed = getSeedById(id);
+                const seed = getSeedById(id, customSeeds);
                 return (
                   <span
                     key={`${id}-${idx}`}

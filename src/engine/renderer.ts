@@ -7,7 +7,6 @@ import {
   DOME_CY,
   DOME_RADIUS,
   LEFT_LEDGE_MAX_X,
-  LEFT_LEDGE_MIN_X,
   RIGHT_LEDGE_MIN_X,
   WATERFALL_LEFT_X,
   WATERFALL_RIGHT_X,
@@ -251,7 +250,7 @@ export class TerrariumRenderer {
 
     // 9. Floating Jellyfish-like Knowledge Seed Spores
     for (const sp of state.spores) {
-      this.drawSpore(ctx, sp, timeSec, nightBoost);
+      this.drawSpore(ctx, sp, state.customSeeds, timeSec, nightBoost);
     }
 
     // 10. Creatures (Y-sorted so lower foreground creatures overlap cleanly)
@@ -469,139 +468,347 @@ export class TerrariumRenderer {
     rainNorm: number,
     nightBoost: number,
   ): void {
-    // Waterfalls cascading behind plateau edges
+    // Organic tapered waterfalls cascading behind plateau edges
     const drawWaterfall = (wx: number, topY: number, bottomY: number) => {
-      const wWidth = 22 + rainNorm * 14;
+      const topW = 14 + rainNorm * 9;
+      const botW = 24 + rainNorm * 14;
       const wGrad = ctx.createLinearGradient(wx, topY, wx, bottomY);
-      wGrad.addColorStop(0, 'rgba(190, 238, 246, 0.85)');
-      wGrad.addColorStop(0.55, 'rgba(128, 204, 224, 0.78)');
-      wGrad.addColorStop(1, 'rgba(220, 250, 255, 0.92)');
+      wGrad.addColorStop(0, 'rgba(210, 246, 252, 0.88)');
+      wGrad.addColorStop(0.5, 'rgba(116, 200, 222, 0.78)');
+      wGrad.addColorStop(1, 'rgba(228, 252, 255, 0.90)');
+
       ctx.fillStyle = wGrad;
       ctx.beginPath();
-      ctx.rect(wx - wWidth * 0.5, topY, wWidth, bottomY - topY);
+      ctx.moveTo(wx - topW * 0.5, topY);
+      ctx.quadraticCurveTo(wx - botW * 0.42, (topY + bottomY) * 0.5, wx - botW * 0.52, bottomY);
+      ctx.lineTo(wx + botW * 0.52, bottomY);
+      ctx.quadraticCurveTo(wx + botW * 0.42, (topY + bottomY) * 0.5, wx + topW * 0.5, topY);
+      ctx.closePath();
       ctx.fill();
 
-      // Animated falling streaks
-      ctx.strokeStyle = 'rgba(246, 254, 255, 0.75)';
-      ctx.lineWidth = 2.0;
-      for (let s = 0; s < 3; s++) {
-        const sx = wx - wWidth * 0.3 + s * (wWidth * 0.3);
-        const offset = ((timeSec * 140 + s * 47) % (bottomY - topY));
+      // Animated curved falling streaks
+      ctx.strokeStyle = 'rgba(246, 254, 255, 0.74)';
+      ctx.lineWidth = 1.9;
+      ctx.lineCap = 'round';
+      for (let s = 0; s < 4; s++) {
+        const frac = (s - 1.5) * 0.25;
+        const offset = (timeSec * (135 + s * 14) + s * 43) % Math.max(10, bottomY - topY);
+        const y0 = topY + offset;
+        const y1 = Math.min(bottomY, y0 + 28 + (s % 2) * 8);
+        const spread0 = topW + (botW - topW) * ((y0 - topY) / Math.max(1, bottomY - topY));
+        const spread1 = topW + (botW - topW) * ((y1 - topY) / Math.max(1, bottomY - topY));
         ctx.beginPath();
-        ctx.moveTo(sx, topY + offset);
-        ctx.lineTo(sx, Math.min(bottomY, topY + offset + 32));
+        ctx.moveTo(wx + frac * spread0, y0);
+        ctx.lineTo(wx + frac * spread1, y1);
         ctx.stroke();
       }
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.6;
-      ctx.strokeRect(wx - wWidth * 0.5, topY, wWidth, bottomY - topY);
 
-      // Splash mist sprite at bottom
-      ctx.drawImage(this.glows.map.cyan, wx - 36, bottomY - 26, 72, 48);
+      // Soft organic ink contour edges (avoiding boxed look)
+      ctx.strokeStyle = 'rgba(35, 32, 38, 0.62)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(wx - topW * 0.5, topY);
+      ctx.quadraticCurveTo(wx - botW * 0.42, (topY + bottomY) * 0.5, wx - botW * 0.52, bottomY);
+      ctx.moveTo(wx + topW * 0.5, topY);
+      ctx.quadraticCurveTo(wx + botW * 0.42, (topY + bottomY) * 0.5, wx + botW * 0.52, bottomY);
+      ctx.stroke();
+
+      // Splash mist & soft foam cushions at waterfall base
+      ctx.drawImage(this.glows.map.cyan, wx - 42, bottomY - 30, 84, 52);
+      ctx.fillStyle = 'rgba(232, 252, 255, 0.68)';
+      ctx.beginPath();
+      ctx.ellipse(wx, bottomY - 2, botW * 0.72, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
     };
 
     drawWaterfall(WATERFALL_LEFT_X, 412, getPlateauSurfaceY(WATERFALL_LEFT_X) + 6);
     drawWaterfall(WATERFALL_RIGHT_X, 412, getPlateauSurfaceY(WATERFALL_RIGHT_X) + 6);
 
-    // Left Cliff Ledge (organic terraced stone silhouette)
-    ctx.fillStyle = nightBoost > 0.65 ? '#554d48' : '#807466';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.8;
+    const traceLeftCliff = () => {
+      ctx.beginPath();
+      ctx.moveTo(132, 394);
+      ctx.bezierCurveTo(212, 378, 342, 388, LEFT_LEDGE_MAX_X + 2, 412);
+      ctx.bezierCurveTo(
+        LEFT_LEDGE_MAX_X + 12,
+        436,
+        LEFT_LEDGE_MAX_X - 18,
+        466,
+        LEFT_LEDGE_MAX_X - 24,
+        494,
+      );
+      ctx.bezierCurveTo(408, 526, 404, 558, 392, 594);
+      ctx.quadraticCurveTo(382, 622, 336, 626);
+      ctx.lineTo(132, 626);
+      ctx.closePath();
+    };
+
+    // Left Cliff Ledge (soft rounded organic rocky cliff)
+    const leftGrad = ctx.createLinearGradient(180, 388, 410, 624);
+    if (nightBoost > 0.65) {
+      leftGrad.addColorStop(0, '#625852');
+      leftGrad.addColorStop(0.55, '#4b433f');
+      leftGrad.addColorStop(1, '#393230');
+    } else {
+      leftGrad.addColorStop(0, '#968775');
+      leftGrad.addColorStop(0.55, '#7c6e5f');
+      leftGrad.addColorStop(1, '#615548');
+    }
+    ctx.fillStyle = leftGrad;
+    traceLeftCliff();
+    ctx.fill();
+
+    // Clipped geological rock strata bands & warm highlights inside left cliff
+    ctx.save();
+    traceLeftCliff();
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(244, 232, 208, 0.14)';
     ctx.beginPath();
-    ctx.moveTo(135, 392);
-    ctx.quadraticCurveTo(255, 386, LEFT_LEDGE_MAX_X, 410);
-    ctx.lineTo(LEFT_LEDGE_MAX_X - 10, 444);
-    ctx.lineTo(LEFT_LEDGE_MAX_X - 28, 488);
-    ctx.lineTo(404, 540);
-    ctx.lineTo(392, 608);
-    ctx.lineTo(312, 626);
-    ctx.lineTo(135, 626);
+    ctx.moveTo(120, 424);
+    ctx.bezierCurveTo(240, 406, 360, 422, 456, 434);
+    ctx.lineTo(456, 458);
+    ctx.bezierCurveTo(340, 444, 228, 432, 120, 450);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
 
-    // Soft rock strata shadow on left cliff
+    ctx.fillStyle = 'rgba(35, 32, 38, 0.18)';
+    ctx.beginPath();
+    ctx.moveTo(120, 474);
+    ctx.bezierCurveTo(255, 452, 358, 472, 446, 496);
+    ctx.lineTo(446, 628);
+    ctx.lineTo(120, 628);
+    ctx.closePath();
+    ctx.fill();
+
     ctx.fillStyle = 'rgba(35, 32, 38, 0.16)';
     ctx.beginPath();
-    ctx.moveTo(140, 470);
-    ctx.quadraticCurveTo(280, 456, LEFT_LEDGE_MAX_X - 22, 486);
-    ctx.lineTo(404, 540);
-    ctx.lineTo(392, 610);
-    ctx.lineTo(140, 622);
+    ctx.moveTo(120, 536);
+    ctx.bezierCurveTo(242, 514, 344, 536, 424, 560);
+    ctx.lineTo(424, 586);
+    ctx.bezierCurveTo(334, 562, 238, 544, 120, 566);
     ctx.closePath();
     ctx.fill();
 
-    // Mossy cap on left ledge
-    ctx.fillStyle = nightBoost > 0.65 ? '#486c48' : '#789e64';
+    // Subtle organic strata curves & ink hatching on left cliff
+    ctx.strokeStyle = 'rgba(35, 32, 38, 0.28)';
+    ctx.lineWidth = 1.25;
+    for (let s = 0; s < 3; s++) {
+      const sy = 446 + s * 44;
+      ctx.beginPath();
+      ctx.moveTo(148, sy);
+      ctx.bezierCurveTo(245, sy - 14 + s * 4, 342, sy + 12, 418 - s * 10, sy + 20);
+      ctx.stroke();
+    }
+    for (let h = 0; h < 7; h++) {
+      const hx = 198 + h * 30;
+      const hy = 428 + (h % 2) * 10;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.quadraticCurveTo(hx - 6, hy + 18, hx - 10, hy + 34);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    traceLeftCliff();
+    ctx.stroke();
+
+    // Mossy cap overhanging left ledge
+    ctx.fillStyle = nightBoost > 0.65 ? '#486c48' : '#78a063';
     ctx.beginPath();
-    ctx.moveTo(135, 392);
-    ctx.quadraticCurveTo(265, 378, LEFT_LEDGE_MAX_X + 4, 410);
-    ctx.lineTo(LEFT_LEDGE_MAX_X - 12, 424);
-    ctx.quadraticCurveTo(260, 405, 135, 416);
+    ctx.moveTo(132, 394);
+    ctx.bezierCurveTo(212, 372, 354, 376, LEFT_LEDGE_MAX_X + 6, 412);
+    ctx.quadraticCurveTo(LEFT_LEDGE_MAX_X - 4, 426, LEFT_LEDGE_MAX_X - 18, 422);
+    ctx.bezierCurveTo(340, 410, 236, 404, 132, 418);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Sketchy stone staircase carved up the left cliff
+    // Organic stone steps carved INTO the left cliff slope (seated with undersides & moss accents)
     for (let i = 0; i < 6; i++) {
-      const sx = 242 + i * 23;
-      const sy = 446 + i * 26;
-      ctx.fillStyle = '#9f9280';
-      ctx.fillRect(sx, sy, 34, 18);
+      const sx = 246 + i * 24;
+      const sy = 448 + i * 27;
+      const w = 36 + (i % 2) * 4;
+      const h = 15 + (i % 2) * 2;
+      const tilt = 0.04 * (i % 2 === 0 ? 1 : -0.6);
+
+      ctx.save();
+      ctx.translate(sx + w * 0.5, sy + h * 0.5);
+      ctx.rotate(tilt);
+
+      // Ambient rock recess shadow beneath step
+      ctx.fillStyle = 'rgba(28, 22, 20, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(2, h * 0.5 + 1, w * 0.54, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Carved stone slab integrated with rounded organic edges
+      ctx.fillStyle = nightBoost > 0.65 ? '#7a6f62' : '#aba08e';
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.6;
-      ctx.strokeRect(sx, sy, 34, 18);
+      ctx.lineWidth = 1.65;
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.5, -h * 0.1);
+      ctx.quadraticCurveTo(-w * 0.45, -h * 0.52, -w * 0.18, -h * 0.52);
+      ctx.lineTo(w * 0.28, -h * 0.46);
+      ctx.quadraticCurveTo(w * 0.52, -h * 0.4, w * 0.48, h * 0.18);
+      ctx.quadraticCurveTo(w * 0.42, h * 0.54, w * 0.1, h * 0.52);
+      ctx.lineTo(-w * 0.34, h * 0.48);
+      ctx.quadraticCurveTo(-w * 0.52, h * 0.42, -w * 0.5, -h * 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Warm top bevel highlight
+      ctx.strokeStyle = 'rgba(244, 234, 214, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.32, -h * 0.36);
+      ctx.quadraticCurveTo(0, -h * 0.42, w * 0.3, -h * 0.32);
+      ctx.stroke();
+
+      // Tiny moss tuft tucked onto alternating stone edges
+      if (i % 2 === 0) {
+        ctx.fillStyle = nightBoost > 0.65 ? '#486c48' : '#7ea866';
+        ctx.beginPath();
+        ctx.ellipse(-w * 0.34, -h * 0.32, 7, 3.2, -0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
-    // Right Cliff Ledge (organic terraced stone silhouette)
-    ctx.fillStyle = nightBoost > 0.65 ? '#524a45' : '#7c7063';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.moveTo(1065, 392);
-    ctx.quadraticCurveTo(940, 384, RIGHT_LEDGE_MIN_X, 412);
-    ctx.lineTo(RIGHT_LEDGE_MIN_X + 8, 452);
-    ctx.lineTo(RIGHT_LEDGE_MIN_X + 26, 496);
-    ctx.lineTo(806, 548);
-    ctx.lineTo(816, 608);
-    ctx.lineTo(895, 626);
-    ctx.lineTo(1065, 626);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Soft rock strata shadow on right cliff
-    ctx.fillStyle = 'rgba(35, 32, 38, 0.16)';
-    ctx.beginPath();
-    ctx.moveTo(1060, 476);
-    ctx.quadraticCurveTo(920, 460, RIGHT_LEDGE_MIN_X + 24, 494);
-    ctx.lineTo(806, 548);
-    ctx.lineTo(816, 610);
-    ctx.lineTo(1060, 622);
-    ctx.closePath();
-    ctx.fill();
-
-    // Mossy cap on right ledge
-    ctx.fillStyle = nightBoost > 0.65 ? '#486c48' : '#789e64';
-    ctx.beginPath();
-    ctx.moveTo(1065, 392);
-    ctx.quadraticCurveTo(935, 376, RIGHT_LEDGE_MIN_X - 4, 412);
-    ctx.lineTo(RIGHT_LEDGE_MIN_X + 14, 426);
-    ctx.quadraticCurveTo(940, 402, 1065, 418);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Ink cliff hatching lines for sketchbook character
-    ctx.strokeStyle = 'rgba(35, 32, 38, 0.34)';
-    ctx.lineWidth = 1.2;
-    for (let h = 0; h < 6; h++) {
+    const traceRightCliff = () => {
       ctx.beginPath();
-      ctx.moveTo(LEFT_LEDGE_MIN_X + 35 + h * 26, 430);
-      ctx.lineTo(LEFT_LEDGE_MIN_X + 26 + h * 26, 476);
-      ctx.moveTo(RIGHT_LEDGE_MIN_X + 35 + h * 26, 434);
-      ctx.lineTo(RIGHT_LEDGE_MIN_X + 44 + h * 26, 480);
+      ctx.moveTo(1068, 394);
+      ctx.bezierCurveTo(988, 378, 860, 386, RIGHT_LEDGE_MIN_X - 2, 412);
+      ctx.bezierCurveTo(
+        RIGHT_LEDGE_MIN_X - 12,
+        440,
+        RIGHT_LEDGE_MIN_X + 20,
+        472,
+        RIGHT_LEDGE_MIN_X + 26,
+        500,
+      );
+      ctx.bezierCurveTo(796, 534, 804, 566, 816, 596);
+      ctx.quadraticCurveTo(826, 622, 874, 626);
+      ctx.lineTo(1068, 626);
+      ctx.closePath();
+    };
+
+    // Right Cliff Ledge (soft rounded organic rocky cliff)
+    const rightGrad = ctx.createLinearGradient(1020, 388, 792, 624);
+    if (nightBoost > 0.65) {
+      rightGrad.addColorStop(0, '#5e544e');
+      rightGrad.addColorStop(0.55, '#473f3b');
+      rightGrad.addColorStop(1, '#362f2d');
+    } else {
+      rightGrad.addColorStop(0, '#918271');
+      rightGrad.addColorStop(0.55, '#786b5c');
+      rightGrad.addColorStop(1, '#5e5245');
+    }
+    ctx.fillStyle = rightGrad;
+    traceRightCliff();
+    ctx.fill();
+
+    // Clipped geological rock strata bands & warm highlights inside right cliff
+    ctx.save();
+    traceRightCliff();
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(244, 232, 208, 0.13)';
+    ctx.beginPath();
+    ctx.moveTo(1080, 426);
+    ctx.bezierCurveTo(960, 408, 845, 424, 750, 438);
+    ctx.lineTo(750, 462);
+    ctx.bezierCurveTo(862, 446, 972, 434, 1080, 452);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(35, 32, 38, 0.18)';
+    ctx.beginPath();
+    ctx.moveTo(1080, 478);
+    ctx.bezierCurveTo(945, 458, 842, 478, 758, 502);
+    ctx.lineTo(758, 628);
+    ctx.lineTo(1080, 628);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(35, 32, 38, 0.15)';
+    ctx.beginPath();
+    ctx.moveTo(1080, 540);
+    ctx.bezierCurveTo(960, 520, 862, 540, 782, 566);
+    ctx.lineTo(782, 590);
+    ctx.bezierCurveTo(868, 566, 966, 548, 1080, 570);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(35, 32, 38, 0.28)';
+    ctx.lineWidth = 1.25;
+    for (let s = 0; s < 3; s++) {
+      const sy = 450 + s * 44;
+      ctx.beginPath();
+      ctx.moveTo(1052, sy);
+      ctx.bezierCurveTo(955, sy - 14 + s * 4, 858, sy + 12, 786 + s * 10, sy + 22);
       ctx.stroke();
+    }
+    for (let h = 0; h < 7; h++) {
+      const hx = RIGHT_LEDGE_MIN_X + 34 + h * 30;
+      const hy = 432 + (h % 2) * 10;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.quadraticCurveTo(hx + 6, hy + 18, hx + 10, hy + 34);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    traceRightCliff();
+    ctx.stroke();
+
+    // Mossy cap overhanging right ledge
+    ctx.fillStyle = nightBoost > 0.65 ? '#486c48' : '#78a063';
+    ctx.beginPath();
+    ctx.moveTo(1068, 394);
+    ctx.bezierCurveTo(988, 372, 846, 376, RIGHT_LEDGE_MIN_X - 6, 412);
+    ctx.quadraticCurveTo(RIGHT_LEDGE_MIN_X + 4, 428, RIGHT_LEDGE_MIN_X + 20, 424);
+    ctx.bezierCurveTo(862, 408, 966, 402, 1068, 418);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Hanging moss vines draping organically from cliff ledges near the waterfalls
+    const vineSpecs = [
+      { x: 382, y: 416, len: 38, phase: 0.2 },
+      { x: 398, y: 414, len: 56, phase: 1.1 },
+      { x: 412, y: 416, len: 42, phase: 2.0 },
+      { x: 318, y: 410, len: 28, phase: 2.7 },
+      { x: 786, y: 416, len: 46, phase: 0.8 },
+      { x: 800, y: 414, len: 62, phase: 1.9 },
+      { x: 816, y: 416, len: 36, phase: 2.9 },
+      { x: 882, y: 410, len: 32, phase: 3.4 },
+    ];
+    for (const v of vineSpecs) {
+      const sway = Math.sin(timeSec * (1.7 + windFactor * 0.9) + v.phase) * (2.5 + windFactor * 3.2);
+      ctx.strokeStyle = nightBoost > 0.65 ? '#486e4a' : '#659656';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(v.x, v.y);
+      ctx.quadraticCurveTo(v.x + sway * 0.6, v.y + v.len * 0.55, v.x + sway, v.y + v.len);
+      ctx.stroke();
+
+      // Tiny teardrop moss leaves along vine
+      ctx.fillStyle = nightBoost > 0.65 ? '#5b8a5c' : '#8ab86d';
+      for (let d = 1; d <= 3; d++) {
+        const frac = d / 3.2;
+        const lx = v.x + sway * frac * frac;
+        const ly = v.y + v.len * frac;
+        ctx.beginPath();
+        ctx.ellipse(lx + (d % 2 === 0 ? 3 : -3), ly, 3.2, 1.8, d % 2 === 0 ? 0.5 : -0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Swaying Bonsai / Moss Trees on left & right ledges
@@ -725,9 +932,10 @@ export class TerrariumRenderer {
 
     // Rich cutaway umber earth
     const soilGrad = ctx.createLinearGradient(DOME_CX, 640, DOME_CX, BASIN_FLOOR_Y + 40);
-    soilGrad.addColorStop(0, '#5a412e');
-    soilGrad.addColorStop(0.55, '#422e21');
-    soilGrad.addColorStop(1, '#2b1e16');
+    soilGrad.addColorStop(0, '#624732');
+    soilGrad.addColorStop(0.42, '#4a3425');
+    soilGrad.addColorStop(0.76, '#36261c');
+    soilGrad.addColorStop(1, '#261a13');
     ctx.fillStyle = soilGrad;
     ctx.beginPath();
     ctx.moveTo(left, 645);
@@ -736,6 +944,58 @@ export class TerrariumRenderer {
     ctx.lineTo(left, BASIN_FLOOR_Y + 60);
     ctx.closePath();
     ctx.fill();
+
+    // Layered geological sedimentary soil strata ribbons
+    const soilBands = [
+      { y: 668, h: 24, color: 'rgba(136, 98, 66, 0.24)' },
+      { y: 716, h: 30, color: 'rgba(92, 64, 46, 0.30)' },
+      { y: 774, h: 36, color: 'rgba(30, 22, 18, 0.26)' },
+      { y: 842, h: 42, color: 'rgba(20, 14, 12, 0.30)' },
+    ];
+    for (let i = 0; i < soilBands.length; i++) {
+      const band = soilBands[i];
+      ctx.fillStyle = band.color;
+      ctx.beginPath();
+      ctx.moveTo(left, band.y);
+      ctx.bezierCurveTo(
+        DOME_CX - 220,
+        band.y + (i % 2 === 0 ? 12 : -10),
+        DOME_CX + 220,
+        band.y + (i % 2 === 0 ? -12 : 12),
+        right,
+        band.y + 4,
+      );
+      ctx.lineTo(right, band.y + band.h);
+      ctx.bezierCurveTo(
+        DOME_CX + 210,
+        band.y + band.h + (i % 2 === 0 ? -8 : 10),
+        DOME_CX - 210,
+        band.y + band.h + (i % 2 === 0 ? 10 : -8),
+        left,
+        band.y + band.h,
+      );
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Small embedded earth pebbles & clay flecks along outer cutaway soil walls
+    const pebbles = [
+      { x: 204, y: 696, rx: 9, ry: 5 },
+      { x: 222, y: 752, rx: 7, ry: 4 },
+      { x: 262, y: 836, rx: 11, ry: 6 },
+      { x: 988, y: 698, rx: 8, ry: 5 },
+      { x: 966, y: 762, rx: 10, ry: 5 },
+      { x: 924, y: 848, rx: 8, ry: 5 },
+    ];
+    ctx.fillStyle = 'rgba(130, 110, 92, 0.45)';
+    ctx.strokeStyle = 'rgba(26, 18, 14, 0.55)';
+    ctx.lineWidth = 1.1;
+    for (const p of pebbles) {
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, p.rx, p.ry, 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Inner hollow cavern arch framing the root basin water pool
     const traceCavernArch = () => {
@@ -759,9 +1019,9 @@ export class TerrariumRenderer {
 
     // Dynamic subterranean glowing water pool
     const poolGrad = ctx.createLinearGradient(DOME_CX, waterY, DOME_CX, 918);
-    poolGrad.addColorStop(0, 'rgba(132, 224, 226, 0.90)');
+    poolGrad.addColorStop(0, 'rgba(138, 228, 230, 0.92)');
     poolGrad.addColorStop(0.45, 'rgba(72, 168, 178, 0.88)');
-    poolGrad.addColorStop(1, 'rgba(32, 86, 102, 0.98)');
+    poolGrad.addColorStop(1, 'rgba(28, 78, 96, 0.98)');
     ctx.fillStyle = poolGrad;
     ctx.beginPath();
     ctx.moveTo(220, waterY);
@@ -779,8 +1039,8 @@ export class TerrariumRenderer {
     ctx.drawImage(this.glows.map.cyan, DOME_CX - 220, waterY - 48, 440, 128);
     ctx.restore();
 
-    // Water surface ink ripple line
-    ctx.strokeStyle = 'rgba(220, 252, 255, 0.65)';
+    // Water surface ink ripple line + secondary specular highlight glints
+    ctx.strokeStyle = 'rgba(226, 254, 255, 0.72)';
     ctx.lineWidth = 2.0;
     ctx.beginPath();
     for (let x = BASIN_POOL_LEFT_X - 110; x <= BASIN_POOL_RIGHT_X + 110; x += 20) {
@@ -789,6 +1049,20 @@ export class TerrariumRenderer {
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
+
+    // Delicate subsurface caustic specular ripples
+    ctx.strokeStyle = 'rgba(218, 252, 255, 0.34)';
+    ctx.lineWidth = 1.4;
+    ctx.lineCap = 'round';
+    for (let r = 0; r < 6; r++) {
+      const rx = 385 + r * 82 + Math.sin(timeSec * 1.4 + r * 1.7) * 18;
+      const ry = waterY + 14 + (r % 3) * 14;
+      const span = 22 + (r % 2) * 16 + Math.sin(timeSec * 2.6 + r) * 6;
+      ctx.beginPath();
+      ctx.moveTo(rx - span * 0.5, ry);
+      ctx.quadraticCurveTo(rx, ry + (r % 2 === 0 ? -3 : 3), rx + span * 0.5, ry);
+      ctx.stroke();
+    }
 
     ctx.restore(); // end cavern clip
 
@@ -866,10 +1140,11 @@ export class TerrariumRenderer {
   private drawSpore(
     ctx: CanvasRenderingContext2D,
     sp: FloatingSpore,
+    customSeeds: TerrariumState['customSeeds'],
     timeSec: number,
     nightBoost: number,
   ): void {
-    const seed = getSeedById(sp.seedId);
+    const seed = getSeedById(sp.seedId, customSeeds);
     const bob = Math.sin(timeSec * 2.4 + sp.swayOffset) * 4;
     const x = sp.x;
     const y = sp.y + bob;
